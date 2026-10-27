@@ -73,6 +73,14 @@ public class GameManager : MonoBehaviour
     State state = State.Menu;
 
     PipePiece dragged, ghost;
+    // motion (Figma M1/M4/M5)
+    GameObject ghostShadow, targetMark, waitMark;
+    float ghostBaseZ, ghostTilt;
+    Vector2 lastPointer;
+    bool trayAnimate, introFull;
+    Vector3 ballScale = Vector3.one;
+    readonly List<GameObject> flyers = new List<GameObject>();     // rejected ghosts flying back
+    static Sprite outlineSprite, ringSprite;
     GameObject starRow;
     Image[] stars;
     static Sprite slotSprite, starSprite;
@@ -84,6 +92,7 @@ public class GameManager : MonoBehaviour
         if (cam == null) cam = Camera.main;
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = Theme.Canvas;
+        if (ball != null) ballScale = ball.transform.localScale;
         // The old scene HUD is replaced by the Figma-styled one built in code (GameHud).
         var r = dropButton != null ? dropButton.transform.parent.Find("Reset") : null;
         if (r != null) resetButton = r.GetComponent<Button>();
@@ -116,7 +125,9 @@ public class GameManager : MonoBehaviour
     {
         level = Mathf.Clamp(lvl, 1, LevelCurve.LevelCount);
         data = LevelGenerator.Generate(level);
+        introFull = true;                          // full intro (HUD + board) when a level starts; Reset only re-pops the board
         Build();
+        introFull = false;
     }
 
     public void NextLevel()
@@ -130,6 +141,7 @@ public class GameManager : MonoBehaviour
     public void DropBall()
     {
         if (state == State.Menu || state == State.Win) return;
+        RestoreBallVisuals();
         for (int i = 0; i < ballCount; i++) balls[i].Drop();
         foreach (var g in gatePieces) g.SetGateOpen(false);
         foreach (var p in platePieces.Values) p.SetPlatePressed(false);
@@ -165,12 +177,17 @@ public class GameManager : MonoBehaviour
         grid = null;
         rocks.Clear(); gaps.Clear(); gatePieces.Clear(); platePieces.Clear(); caps.Clear();
         capRoot = null; trayCard = null; trayEdge = null; trayCaption = null;
+        foreach (var f in flyers) Kill(f);
+        flyers.Clear();
+        targetMark = null; waitMark = null;
     }
 
     void Build()
     {
         CancelDrag();
         ClearBoard();
+        RestoreBallVisuals();                        // before EnsureBalls: clones copy ball #1's scale
+        trayAnimate = false;
 
         size = data.size; moves = 0; drops = 0; waits = 0; hasDropped = false; waitingForPipe = false; idleTime = 0f; failMessage = null;
         state = State.Ready;
@@ -208,6 +225,8 @@ public class GameManager : MonoBehaviour
             trayCaption.rectTransform.pivot = new Vector2(0f, 1f); trayCaption.rectTransform.sizeDelta = new Vector2(4f, 0.4f);
             trayCaption.sortingOrder = -4;
             scenery.Add(cap);
+            targetMark = MakeMark("drop-target", 45, 1.18f);      // just below the ghost, wide enough to show around it
+            waitMark = MakeMark("wait-mark", 20, TileArtScale + 0.03f);
         }
         foreach (var rock in rocks) scenery.Add(MakeRock(rock));
         foreach (var g in gaps) scenery.Add(MakePit(g));
@@ -250,6 +269,9 @@ public class GameManager : MonoBehaviour
         LayoutTray();
         FrameCamera();
         Refresh();
+        RestoreBallVisuals();
+        PlayIntro();
+        trayAnimate = true;
     }
 
     // Ball #1 is in the scene; the others are clones of it, created the first time a level needs them.
@@ -354,6 +376,8 @@ public class GameManager : MonoBehaviour
 
     void Place(PipePiece p, Vector2Int cell)
     {
+        Tween.Kill(p.transform, "tray");
+        p.ResetArt();
         grid[cell.y, cell.x] = p;
         p.Cell = cell;
         p.transform.position = CellCenter(cell);
@@ -371,9 +395,13 @@ public class GameManager : MonoBehaviour
         for (int i = 0; i < tray.Count; i++)
         {
             var p = tray[i];
+            Vector3 oldPos = p.transform.position; float oldScale = p.transform.localScale.x;
+            Tween.Kill(p.transform, "tray");
             p.Cell = PipePiece.NoCell;
             p.transform.position = TraySlot(i);
             p.SetScale(trayScale * 0.72f);   // smaller than the slot so pipe ends don't overlap neighbours
+            if (trayAnimate && ((Vector2)(oldPos - p.transform.position)).sqrMagnitude > 1e-4f)
+                TrayTween(p, oldPos, oldScale, 0.28f, Ease.OutCubic);         // tray reflow (M4)
             p.SetPhysical(false);
             p.SetSorting(0);
             p.SetAlpha(1f);
@@ -585,8 +613,12 @@ public class GameManager : MonoBehaviour
     // A rolling ball has stopped at an open pipe end that faces an empty cell (short-on-pipe levels).
     // A stopped ball is waiting (not stuck) when its pipe opens onto a cell the player can still fix:
     // an empty cell, or a movable piece that doesn't connect. Rocks, fixed tiles and the board edge can't be fixed.
-    bool AnyWaitingAtCap()
+    bool AnyWaitingAtCap() => TryWaitingCell(out _);
+
+    // The cell the player has to fix for a waiting ball (empty, or a movable piece that doesn't connect).
+    bool TryWaitingCell(out Vector2Int fix)
     {
+        fix = default;
         for (int i = 0; i < ballCount; i++)
         {
             var b = balls[i];
@@ -601,7 +633,7 @@ public class GameManager : MonoBehaviour
                 var n = cell + SideUtil.GridDelta(side);
                 if (!InBoard(n) || gaps.Contains(n) || rocks.Contains(n) || Connects(cell, side)) continue;
                 var q = grid[n.y, n.x];
-                if (q == null || !q.Data.IsFixed) return true;
+                if (q == null || !q.Data.IsFixed) { fix = n; return true; }
             }
         }
         return false;
@@ -639,11 +671,12 @@ public class GameManager : MonoBehaviour
     {
         if (state == State.Menu) return;
         if (Screen.width != lastW || Screen.height != lastH) FrameCamera();   // rotation / window resize
+        UpdateWaitMark();
         if (state == State.Win) return;
 
         Vector2 w = cam.ScreenToWorldPoint(Input.mousePosition);
         if (Input.GetMouseButtonDown(0)) { if (!OverUI()) BeginDrag(w); }
-        else if (dragged != null && Input.GetMouseButton(0)) ghost.transform.position = w + Lift;
+        else if (dragged != null && Input.GetMouseButton(0)) DragTo(w + Lift);
         else if (dragged != null && Input.GetMouseButtonUp(0)) EndDrag(w + Lift);
     }
 
@@ -669,39 +702,72 @@ public class GameManager : MonoBehaviour
         ghost.SetSorting(50);
         ghost.transform.position = w + Lift;
         pick.SetAlpha(0.35f);
+
+        // pickup (M4): the ghost grows to 1.12 with a soft shadow and tilts while it moves
+        lastPointer = w + Lift;
+        ghostBaseZ = ghost.transform.eulerAngles.z; ghostTilt = 0f;
+        float from = pick.InBoard ? 1f : pick.transform.localScale.x;
+        Tween.Scale(ghost.transform, Vector3.one * from, Vector3.one * 1.12f, 0.22f, Ease.OutBack);
+        if (Art != null)
+        {
+            ghostShadow = new GameObject("shadow");
+            ghostShadow.transform.SetParent(ghost.transform, false);
+            var sr = ghostShadow.AddComponent<SpriteRenderer>();
+            sr.sprite = Art.roundedWorld; sr.drawMode = SpriteDrawMode.Sliced; sr.size = Vector2.one * TileArtScale;
+            sr.color = new Color(0.12f, 0.15f, 0.22f, 0.3f); sr.sortingOrder = 49;
+            ghostShadow.transform.position = ghost.transform.position + ShadowOffset;
+        }
+        ShowTarget(w + Lift);
     }
 
     void EndDrag(Vector2 w)
     {
-        var p = dragged;
-        CancelDrag();
-        p.SetAlpha(1f);
-        TryDrop(p, w);
+        var p = dragged; var g = ghost;
+        dragged = null; ghost = null;
+        if (targetMark != null) targetMark.SetActive(false);
+        if (ghostShadow != null) { Kill(ghostShadow); ghostShadow = null; }
+        if (g == null) { p.SetAlpha(1f); TryDrop(p, w); return; }
+
+        g.transform.rotation = Quaternion.Euler(0, 0, ghostBaseZ);
+        Vector3 origin = p.transform.position; float originScale = p.transform.localScale.x;
+        Vector3 gPos = g.transform.position; float gScale = g.transform.localScale.x;
+        var cell = WorldToCell(w);
+        bool attempted = InBoard(cell) && !(p.InBoard && p.Cell == cell);
+        if (TryDrop(p, w))
+        {
+            p.SetAlpha(1f);
+            Kill(g.gameObject);
+            if (p.InBoard) p.Snap(gPos, gScale);                    // snap (M4)
+            else TrayTween(p, gPos, gScale, 0.3f, Ease.OutCubic);  // back into the tray
+            return;
+        }
+        FlyBack(g, p, origin, originScale, attempted);              // reject (M4)
     }
 
     void CancelDrag()
     {
+        if (dragged != null) dragged.SetAlpha(1f);
         dragged = null;
+        ghostShadow = null;                         // child of the ghost
+        if (targetMark != null) targetMark.SetActive(false);
         if (ghost != null) Kill(ghost.gameObject);
         ghost = null;
     }
 
-    void TryDrop(PipePiece p, Vector2 w)
+    // Returns true when the drop changed something (counts as a move).
+    bool TryDrop(PipePiece p, Vector2 w)
     {
         var cell = WorldToCell(w);
         bool placedOnBoard = false;
         if (InBoard(cell))
         {
-            if (rocks.Contains(cell) || gaps.Contains(cell)) return;   // rocks and gaps can't hold pieces
-            if (p.InBoard && p.Cell == cell) return;
-            if (p.InBoard && IsLocked(p.Cell)) return;   // a ball rolled into it while dragging
-            if (IsLocked(cell)) return;                  // target is fixed or holds a ball
+            if (!CanDropAt(p, cell)) return false;    // rock, gap, same cell, or a locked piece
 
             var other = grid[cell.y, cell.x];
             if (p.InBoard)
             {
                 grid[p.Cell.y, p.Cell.x] = null;
-                if (other != null) Place(other, p.Cell);        // swap
+                if (other != null) { Place(other, p.Cell); other.SlideFrom(CellCenter(cell)); }   // swap
             }
             else
             {
@@ -717,13 +783,14 @@ public class GameManager : MonoBehaviour
             grid[p.Cell.y, p.Cell.x] = null;
             tray.Add(p);                                  // back to the tray
         }
-        else return;
+        else return false;
 
         moves++;
         RefreshCaps();
         if (placedOnBoard && state == State.Run) ResumeInto(cell);
         LayoutTray();
         UpdateText();
+        return true;
     }
 
     // ---------- results, stars & UI ----------
@@ -733,6 +800,7 @@ public class GameManager : MonoBehaviour
         if (state != State.Run) return;
         if (r == BallResult.FellOut) { FailAttempt("A ball fell off the board. Adjust the pieces and drop again."); return; }
         if (r != BallResult.Won || b.IsWeight) return;
+        ArriveFx(b);
 
         for (int i = 0; i < data.Pairs; i++) if (!balls[i].HasArrived) return;
         state = State.Win;
@@ -743,6 +811,7 @@ public class GameManager : MonoBehaviour
     void FailAttempt(string message)
     {
         for (int i = 0; i < ballCount; i++) balls[i].ResetToSpawn();
+        RestoreBallVisuals();
         foreach (var g in gatePieces) g.SetGateOpen(false);
         foreach (var p in platePieces.Values) p.SetPlatePressed(false);
         failMessage = message;
@@ -901,6 +970,237 @@ public class GameManager : MonoBehaviour
                 p.x < (poly[j].x - poly[i].x) * (p.y - poly[i].y) / (poly[j].y - poly[i].y) + poly[i].x)
                 inside = !inside;
         return inside;
+    }
+
+    // ---------- motion (Figma M1, M4, M5) ----------
+    static readonly Vector3 ShadowOffset = new Vector3(0.06f, -0.18f, 0f);
+
+    bool CanDropAt(PipePiece p, Vector2Int cell)
+    {
+        if (p == null || !InBoard(cell) || rocks.Contains(cell) || gaps.Contains(cell)) return false;
+        if (p.InBoard && p.Cell == cell) return false;
+        if (p.InBoard && IsLocked(p.Cell)) return false;   // a ball rolled into it while dragging
+        return !IsLocked(cell);                            // target is fixed or holds a ball
+    }
+
+    void DragTo(Vector2 pos)
+    {
+        if (ghost == null) return;
+        float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-3f);
+        float vx = (pos.x - lastPointer.x) / dt;
+        lastPointer = pos;
+        ghostTilt = Mathf.Lerp(ghostTilt, Mathf.Clamp(-vx * 2.5f, -10f, 10f), 1f - Mathf.Exp(-14f * dt));
+        ghost.transform.position = pos;
+        ghost.transform.rotation = Quaternion.Euler(0, 0, ghostBaseZ + ghostTilt);
+        if (ghostShadow != null) ghostShadow.transform.position = (Vector3)pos + ShadowOffset;
+        ShowTarget(pos);
+    }
+
+    // Pulsing orange outline on the cell the dragged piece would land in.
+    void ShowTarget(Vector2 pos)
+    {
+        if (targetMark == null) return;
+        var cell = WorldToCell(pos);
+        bool ok = CanDropAt(dragged, cell);
+        if (targetMark.activeSelf != ok) targetMark.SetActive(ok);
+        if (!ok) return;
+        float k = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * Mathf.PI * 2f / 0.8f);
+        targetMark.transform.position = CellCenter(cell);
+        targetMark.transform.localScale = Vector3.one * (1f + 0.03f * k);
+        var c = Theme.Orange; c.a = 0.55f + 0.45f * k;
+        targetMark.GetComponent<SpriteRenderer>().color = c;
+    }
+
+    // Waiting pulse (M5): the cell to fix breathes (scale 1 to 1.08, opacity 0.35 to 1, 1 s period).
+    void UpdateWaitMark()
+    {
+        if (waitMark == null) return;
+        Vector2Int cell = default;
+        bool on = state == State.Run && waitingForPipe && TryWaitingCell(out cell);
+        if (waitMark.activeSelf != on) waitMark.SetActive(on);
+        if (!on) return;
+        float k = 0.5f + 0.5f * Mathf.Sin(Time.time * Mathf.PI * 2f);
+        waitMark.transform.position = CellCenter(cell);
+        waitMark.transform.localScale = Vector3.one * Mathf.Lerp(1f, 1.08f, k);
+        var c = Theme.Orange; c.a = Mathf.Lerp(0.35f, 1f, k);
+        waitMark.GetComponent<SpriteRenderer>().color = c;
+    }
+
+    GameObject MakeMark(string name, int order, float markSize)
+    {
+        var go = new GameObject(name);
+        var sr = go.AddComponent<SpriteRenderer>();
+        sr.sprite = OutlineSprite(); sr.drawMode = SpriteDrawMode.Sliced; sr.size = Vector2.one * markSize;
+        sr.color = Theme.Orange; sr.sortingOrder = order;
+        go.SetActive(false);
+        scenery.Add(go);
+        return go;
+    }
+
+    // Rejected drop: shake with a red flash, then fly back to where the piece came from.
+    void FlyBack(PipePiece g, PipePiece p, Vector3 origin, float originScale, bool shake)
+    {
+        flyers.Add(g.gameObject);
+        var t = g.transform;
+        Tween.Kill(t, "scale");
+        Vector3 start = t.position; float s0 = t.localScale.x;
+        float delay = 0f;
+        if (shake)
+        {
+            g.Flash(Theme.Red, 0.55f);
+            Tween.Run(t, "shake", 0.28f, Ease.Linear, k => t.position = start + Vector3.right * Mathf.Sin(k * Mathf.PI * 6f) * 0.09f * (1f - k));
+            delay = 0.28f;
+        }
+        Tween.Run(g, "fly", 0.3f, Ease.OutCubic, k =>
+        {
+            t.position = Vector3.LerpUnclamped(start, origin, k);
+            t.localScale = Vector3.one * Mathf.LerpUnclamped(s0, originScale, k);
+            if (shake) g.Flash(Theme.Red, 0.55f * (1f - k));
+        }, delay, () =>
+        {
+            flyers.Remove(g.gameObject);
+            Kill(g.gameObject);
+            if (p != null && dragged != p) p.SetAlpha(1f);
+        });
+    }
+
+    // Moves a (non-physical) tray piece from where it was to its current slot.
+    void TrayTween(PipePiece p, Vector3 fromPos, float fromScale, float duration, Ease ease, float delay = 0f)
+    {
+        var t = p.transform;
+        Vector3 toPos = t.position; float toScale = t.localScale.x;
+        Tween.Run(t, "tray", duration, ease, k =>
+        {
+            t.position = Vector3.LerpUnclamped(fromPos, toPos, k);
+            t.localScale = Vector3.one * Mathf.LerpUnclamped(fromScale, toScale, k);
+        }, delay);
+    }
+
+    void RestoreBallVisuals()
+    {
+        foreach (var b in balls)
+        {
+            if (b == null) continue;
+            Tween.Kill(b.transform);
+            b.transform.localScale = ballScale;
+            var sr = b.GetComponent<SpriteRenderer>();
+            if (sr != null) { Tween.Kill(sr); var c = sr.color; c.a = 1f; sr.color = c; }
+        }
+    }
+
+    // Ball arrival (M1): the ball sinks into its goal, the goal tile pops and a ring bursts out.
+    void ArriveFx(BallController b)
+    {
+        int i = balls.IndexOf(b);
+        if (i < 0 || data == null || i >= data.Pairs) return;
+        var cell = data.goalCells[i];
+        var goal = InBoard(cell) ? grid[cell.y, cell.x] : null;
+        var t = b.transform; var s0 = ballScale;
+        var sr = b.GetComponent<SpriteRenderer>();
+        Tween.Run(t, "arrive", 0.32f, Ease.InCubic, k =>
+        {
+            t.localScale = s0 * Mathf.Lerp(1f, 0.4f, k);
+            if (sr != null) { var c = sr.color; c.a = 1f - k; sr.color = c; }
+        });
+        if (goal != null) goal.Pop(1.18f, 0.5f, 0.12f);
+        Burst(CellCenter(cell), PairColors.Get(i), 0.12f);
+    }
+
+    void Burst(Vector2 at, Color color, float delay)
+    {
+        var go = new GameObject("burst");
+        go.transform.position = at;
+        scenery.Add(go);
+        var sr = go.AddComponent<SpriteRenderer>();
+        sr.sprite = RingSprite(); sr.sortingOrder = 30; sr.color = new Color(color.r, color.g, color.b, 0f);
+        Tween.Run(go, "burst", 0.55f, Ease.OutCubic, k =>
+        {
+            go.transform.localScale = Vector3.one * Mathf.Lerp(0.4f, 1.7f, k);
+            sr.color = new Color(color.r, color.g, color.b, 0.9f * (1f - k));
+        }, delay, () => go.SetActive(false));
+    }
+
+    // Level intro (M5): the board settles, cells pop in row by row, pieces follow, the tray slides up.
+    float IntroBase => introFull ? 0.15f : 0f;
+    float IntroDelay(Vector2Int c) => IntroBase + c.y * 0.08f + c.x * 0.03f;
+
+    void PlayIntro()
+    {
+        if (hud != null) hud.PlayIntro(introFull);
+        if (Art == null) return;
+        float b = IntroBase;
+        foreach (var go in scenery)
+        {
+            if (go == null) continue;
+            var t = go.transform;
+            switch (go.name)
+            {
+                case "slot":
+                    Tween.Scale(t, Vector3.zero, t.localScale, 0.38f, Ease.OutBack, IntroDelay(WorldToCell(t.position)));
+                    break;
+                case "rock":
+                case "gap":
+                    Tween.Fade(go.GetComponent<SpriteRenderer>(), 0f, 1f, 0.3f, Ease.OutCubic, IntroDelay(WorldToCell(t.position)));
+                    break;
+                case "board-panel":
+                    Tween.Scale(t, Vector3.one * 0.94f, Vector3.one, 0.5f, Ease.Gentle, b);
+                    Tween.Fade(go.GetComponent<SpriteRenderer>(), 0f, 1f, 0.25f, Ease.OutCubic, b);
+                    break;
+                case "tray-card":
+                case "tray-edge":
+                case "tray-caption":
+                    Tween.Move(t, t.position + Vector3.down * 2f, t.position, 0.5f, Ease.OutBack, b + 0.35f);
+                    break;
+            }
+        }
+        for (int r = 0; r < size; r++)
+            for (int c = 0; c < size; c++)
+                if (grid[r, c] != null) grid[r, c].PopIn(IntroDelay(new Vector2Int(c, r)) + 0.05f);
+        for (int i = 0; i < tray.Count; i++)
+        {
+            var t = tray[i].transform;
+            TrayTween(tray[i], t.position + Vector3.down * 2f, t.localScale.x, 0.5f, Ease.OutBack, b + 0.4f + i * 0.03f);
+        }
+        for (int i = 0; i < ballCount; i++)
+        {
+            var sr = balls[i].GetComponent<SpriteRenderer>();
+            if (sr != null) Tween.Fade(sr, 0f, 1f, 0.25f, Ease.OutCubic, b + 0.35f);
+        }
+    }
+
+    // 9-sliced rounded outline (drop target, waiting pulse).
+    static Sprite OutlineSprite()
+    {
+        if (outlineSprite != null) return outlineSprite;
+        const int S = 96; const float half = S / 2f - 1.5f, rad = 26f, thick = 8f;
+        var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++)
+            {
+                var q = new Vector2(Mathf.Abs(x + 0.5f - S / 2f), Mathf.Abs(y + 0.5f - S / 2f)) - Vector2.one * (half - rad);
+                float d = new Vector2(Mathf.Max(q.x, 0f), Mathf.Max(q.y, 0f)).magnitude + Mathf.Min(Mathf.Max(q.x, q.y), 0f) - rad;
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(0.5f - d) * Mathf.Clamp01(d + thick + 0.5f)));
+            }
+        tex.Apply();
+        outlineSprite = Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 192f, 0, SpriteMeshType.FullRect, new Vector4(32, 32, 32, 32));
+        return outlineSprite;
+    }
+
+    // Thin ring, 1 world unit across (goal burst).
+    static Sprite RingSprite()
+    {
+        if (ringSprite != null) return ringSprite;
+        const int S = 128; const float rad = 61f, thick = 7f;
+        var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++)
+            {
+                float d = new Vector2(x + 0.5f - S / 2f, y + 0.5f - S / 2f).magnitude - rad;
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(0.5f - d) * Mathf.Clamp01(d + thick + 0.5f)));
+            }
+        tex.Apply();
+        ringSprite = Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), S);
+        return ringSprite;
     }
 
 #if UNITY_EDITOR

@@ -107,12 +107,38 @@ public static class LevelGenerator
         new[] { N | E | S | W }                               // cross
     };
 
-    // Level N always produces exactly the same layout.
+    // ---------- the fixed level set ----------
+    // Every level is fixed: level N always produces exactly the same layout on every device.
+    // Most levels come from their default seed. A level that turned out too close to its neighbour gets a
+    // hand-picked seed below, and the smallest boards (3x3 has room for only two path shapes) are drawn by hand.
+    static readonly Dictionary<int, int> SeedOverride = new Dictionary<int, int>
+    {
+        { 5, 47251 },     // slide two across, then drop   (was the same layout as level 4)
+        { 6, 79058 },     // drop, then slide two across   (was level 4 moved one column)
+        { 24, 1324699 },  // winds right instead of left   (was nearly level 23)
+        { 29, 755186 },   // new routes for the ball and the grey ball (was nearly level 28)
+    };
+
+    // Hand-made layouts: ball column, goal column, the side the goal opens on, and the path cells in order.
+    static readonly Dictionary<int, (int ball, int goal, Sides goalSide, Vector2Int[] path)> HandMade =
+        new Dictionary<int, (int, int, Sides, Vector2Int[])>
+    {
+        // level 2: two steps across, the first straight piece
+        { 2, (2, 0, Sides.N, new[] { new Vector2Int(2, 1), new Vector2Int(1, 1), new Vector2Int(0, 1) }) },
+        // level 3: drop down the side and roll into a goal that opens sideways
+        { 3, (2, 0, Sides.E, new[] { new Vector2Int(2, 1), new Vector2Int(2, 2), new Vector2Int(1, 2) }) },
+    };
+
+    public static int DefaultSeed(int level) => 7001 + level * 131;
+    public static int Seed(int level) => SeedOverride.TryGetValue(level, out var s) ? s : DefaultSeed(level);
+
+    public static LevelData Generate(int level) => GenerateWithSeed(level, Seed(Mathf.Clamp(level, 1, LevelCurve.LevelCount)));
+
     // Mechanic levels use extra random numbers; every other level draws exactly the same numbers as before.
-    public static LevelData Generate(int level)
+    public static LevelData GenerateWithSeed(int level, int seed)
     {
         level = Mathf.Clamp(level, 1, LevelCurve.LevelCount);
-        var rng = new LevelRng(7001 + level * 131);
+        var rng = new LevelRng(seed);
         if (LevelCurve.FreeLayout(level)) return GenerateFree(level, rng);
         int n = LevelCurve.Size(level);
         int pairs = LevelCurve.TwoBalls(level) ? 2 : 1;
@@ -133,6 +159,13 @@ public static class LevelGenerator
         var weightPath = new List<Vector2Int>();
         List<(Vector2Int from, Vector2Int to)> recycle = new List<(Vector2Int, Vector2Int)>();
         bool built = false;
+        Sides goalSide = Sides.N;
+        if (HandMade.TryGetValue(level, out var hand) && pairs == 1 && !gates && shortBy == 0 && !gap)
+        {
+            a[0] = hand.ball; b[0] = hand.goal; goalSide = hand.goalSide;
+            paths.Add(new List<Vector2Int>(hand.path));
+            built = true;
+        }
 
         // Pick columns and rocks, then try to route the path(s). If the board is too cramped, use fewer rocks.
         for (int attempt = 0; attempt < 50000 && !built; attempt++)
@@ -164,18 +197,22 @@ public static class LevelGenerator
         var owners = new Dictionary<Vector2Int, int>();
         var allPaths = new List<List<Vector2Int>>(paths);
         if (gates) allPaths.Add(weightPath);
-        foreach (var path in allPaths)
+        for (int pi = 0; pi < allPaths.Count; pi++)
+        {
+            var path = allPaths[pi];
+            Vector2Int end = pi < paths.Count ? new Vector2Int(b[pi], n - 1) : plateCell;   // the tile the path runs into
             for (int i = 0; i < path.Count; i++)
             {
                 Vector2Int p = path[i];
                 if (gapCells.Contains(p) || (gates && p == gateCell)) continue;
                 Vector2Int prev = i > 0 ? path[i - 1] : new Vector2Int(p.x, p.y - 1);
-                Vector2Int next = i < path.Count - 1 ? path[i + 1] : new Vector2Int(p.x, p.y + 1);
+                Vector2Int next = i < path.Count - 1 ? path[i + 1] : end;
                 Sides inSide = SideUtil.FromDelta(prev.x - p.x, prev.y - p.y);
                 Sides outSide = SideUtil.FromDelta(next.x - p.x, next.y - p.y);
                 if (masks.ContainsKey(p)) { masks[p] |= inSide | outSide; owners[p]++; }
                 else { order.Add(p); masks[p] = inSide | outSide; outs[p] = outSide; owners[p] = 1; }
             }
+        }
 
         var removed = new HashSet<Vector2Int>();
         var noOneWay = new HashSet<Vector2Int>();
@@ -252,7 +289,7 @@ public static class LevelGenerator
             data.gates.Add(gateCell);
         }
         data.ballCells = new Vector2Int[pairs]; data.goalCells = new Vector2Int[pairs]; data.goalOpen = new Sides[pairs];
-        for (int i = 0; i < pairs; i++) { data.ballCells[i] = new Vector2Int(a[i], 0); data.goalCells[i] = new Vector2Int(b[i], n - 1); data.goalOpen[i] = Sides.N; }
+        for (int i = 0; i < pairs; i++) { data.ballCells[i] = new Vector2Int(a[i], 0); data.goalCells[i] = new Vector2Int(b[i], n - 1); data.goalOpen[i] = i == 0 ? goalSide : Sides.N; }
         data.parMoves = order.Count;                              // every solution piece needs at least one move
         data.starMoves = data.parMoves + LevelCurve.MoveSlack(level);
         data.starWaits = recycle.Count;                           // only short-on-pipe levels force the ball to wait

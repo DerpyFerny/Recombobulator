@@ -3,27 +3,40 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-// In-game HUD and win screen, built in code to match the Figma screens 03-05.
+// In-game HUD and win screen, built in code to match the Figma screens 03-05 and the motion frames M2, M3 and M5.
 // GameManager drives it; the board itself is world-space and is framed between TopPixels and BottomPixels.
 public class GameHud : MonoBehaviour
 {
     const float TopBlock = 470f;      // canvas units used by the top HUD (buttons, title, tags, counters, message)
     const float BottomBlock = 260f;   // canvas units used by the drop button
+    const float ReplayWidth = 288f;   // Figma win buttons: Replay 96 px wide, Next fills the rest (x3 canvas units)
 
     GameManager game;
     Canvas canvas;
     RectTransform safe;
     GameObject root;
+    CanvasGroup rootGroup;
     TextMeshProUGUI title, subtitle, message, movesValue, waitsValue;
-    RectTransform tagRow;
+    RectTransform tagRow, counters, dropRt;
     readonly List<GameObject> tags = new List<GameObject>();
     Button drop;
+    int lastMoves = -1, lastWaits = -1;
+    string lastMessage = "";
 
     GameObject win;
+    Image winDim;
+    RectTransform winCard, confetti;
+    CanvasGroup cardGroup, actionsGroup;
+    readonly List<CanvasGroup> winRows = new List<CanvasGroup>();
     TextMeshProUGUI winLevel, winMovesValue, winWaitsValue;
     Image[] winStars;
     Transform winMovesMarkSlot, winWaitsMarkSlot;
     Button nextButton;
+    bool winShown;
+    int winStarCount;
+
+    static readonly Vector2 CardRest = new Vector2(0, 40);
+    static readonly Vector2 DropRest = new Vector2(0, 63);
 
     public void Build(Canvas c, GameManager gm)
     {
@@ -42,6 +55,7 @@ public class GameHud : MonoBehaviour
 
         root = UIKit.Stretch(UIKit.Rect("GameHud", safe)).gameObject;
         root.transform.SetAsFirstSibling();                     // menus draw on top of the HUD
+        rootGroup = root.AddComponent<CanvasGroup>();
 
         // --- top bar ---
         var menuBtn = UIKit.IconButton(root.transform, "Menu", skin.iconMenu);
@@ -65,7 +79,7 @@ public class GameHud : MonoBehaviour
         tagLayout.childControlWidth = true; tagLayout.childControlHeight = false;      // use each pill's measured width
         tagLayout.childForceExpandWidth = false; tagLayout.childForceExpandHeight = false;
 
-        var counters = UIKit.TopCenter(UIKit.Rect("Counters", root.transform), 228, 1000, 96);
+        counters = UIKit.TopCenter(UIKit.Rect("Counters", root.transform), 228, 1000, 96);
         var cl = counters.gameObject.AddComponent<HorizontalLayoutGroup>();
         cl.childAlignment = TextAnchor.UpperCenter; cl.spacing = 24;
         cl.childControlWidth = true; cl.childControlHeight = false;                    // use each pill's measured width
@@ -79,7 +93,8 @@ public class GameHud : MonoBehaviour
 
         // --- drop button ---
         drop = UIKit.Chunky(root.transform, "Drop", "Drop ball", Theme.Orange, Theme.OrangeEdge, Theme.OnAccent, 54, 15, 66);
-        UIKit.Place(drop.GetComponent<RectTransform>(), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 63), new Vector2(984, 168));
+        dropRt = drop.GetComponent<RectTransform>();
+        UIKit.Place(dropRt, new Vector2(0.5f, 0), new Vector2(0.5f, 0), DropRest, new Vector2(984, 168));
         drop.onClick.AddListener(() => game.DropBall());
 
         BuildWin(skin);
@@ -103,9 +118,12 @@ public class GameHud : MonoBehaviour
     void BuildWin(UISkin skin)
     {
         win = UIKit.Stretch(UIKit.Rect("WinScreen", canvas.transform)).gameObject;
-        var dim = win.AddComponent<Image>(); dim.color = Theme.Dim;                       // also blocks taps on the board
+        winDim = win.AddComponent<Image>(); winDim.color = Theme.Dim;                    // also blocks taps on the board
+        win.AddComponent<TapHandler>().onTap = FinishWinAnimation;                       // tap the background to skip the animation
 
-        var cardRoot = UIKit.Place(UIKit.Rect("Card", win.transform), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 40), new Vector2(936, 1100));
+        winCard = UIKit.Place(UIKit.Rect("Card", win.transform), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), CardRest, new Vector2(936, 1100));
+        var cardRoot = winCard;
+        cardGroup = cardRoot.gameObject.AddComponent<CanvasGroup>();
         var shadow = UIKit.Shape(cardRoot, "shadow", new Color(0.05f, 0.05f, 0.1f, 0.25f), 84);
         UIKit.Stretch(shadow.rectTransform); shadow.rectTransform.offsetMin = shadow.rectTransform.offsetMax = new Vector2(0, -36);
         shadow.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
@@ -139,14 +157,17 @@ public class GameHud : MonoBehaviour
 
         var actions = UIKit.Rect("Actions", cardRoot);
         UIKit.Sized(actions, 792, 168);
+        actionsGroup = actions.gameObject.AddComponent<CanvasGroup>();
         var al = actions.gameObject.AddComponent<HorizontalLayoutGroup>();
         al.spacing = 30; al.childControlWidth = true; al.childControlHeight = true; al.childForceExpandWidth = false; al.childForceExpandHeight = true;
         var replay = UIKit.Chunky(actions, "Replay", "Replay", Theme.Canvas, Theme.EdgeTan, Theme.Ink, 54, 15, 60);
-        replay.gameObject.AddComponent<LayoutElement>().preferredWidth = 300;
+        var rle = replay.gameObject.AddComponent<LayoutElement>(); rle.preferredWidth = ReplayWidth; rle.minWidth = ReplayWidth; rle.flexibleWidth = 0;
         replay.onClick.AddListener(() => game.ResetLevel());
         nextButton = UIKit.Chunky(actions, "Next", "Next level", Theme.Orange, Theme.OrangeEdge, Theme.OnAccent, 54, 15, 60);
         var nle = nextButton.gameObject.AddComponent<LayoutElement>(); nle.flexibleWidth = 1;
         nextButton.onClick.AddListener(() => game.NextLevel());
+
+        confetti = UIKit.Stretch(UIKit.Rect("Confetti", win.transform));                // above the card
 
         win.SetActive(false);
     }
@@ -156,6 +177,7 @@ public class GameHud : MonoBehaviour
         var skin = UIKit.Skin;
         var row = UIKit.Rect("Stat " + label, parent);
         row.sizeDelta = new Vector2(792, 120);
+        winRows.Add(row.gameObject.AddComponent<CanvasGroup>());
         var bg = UIKit.Shape(row, "bg", Theme.Canvas, 36); UIKit.Stretch(bg.rectTransform);
         bg.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
         var h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
@@ -213,16 +235,47 @@ public class GameHud : MonoBehaviour
         return Theme.Navy;
     }
 
+    // Counter values; a counter bumps (M3) when its value goes up.
     public void SetCounters(int moves, int movesLimit, int waits, int waitsLimit)
     {
         movesValue.text = moves <= movesLimit ? $"{moves}/{movesLimit}" : $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.Orange)}>{moves}/{movesLimit}</color>";
         waitsValue.text = waits <= waitsLimit ? $"{waits}/{waitsLimit}" : $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.Orange)}>{waits}/{waitsLimit}</color>";
+        if (lastMoves >= 0 && moves > lastMoves) Tween.Bump(movesValue.transform.parent, 1.15f, 0.4f);
+        if (lastWaits >= 0 && waits > lastWaits) Tween.Bump(waitsValue.transform.parent, 1.15f, 0.4f);
+        lastMoves = moves; lastWaits = waits;
     }
 
+    // Status line; a new warning shakes it.
     public void SetMessage(string text, bool warn)
     {
-        message.text = text ?? "";
+        text ??= "";
+        bool changed = text != lastMessage;
+        lastMessage = text;
+        message.text = text;
         message.color = warn ? Theme.Red : Theme.Muted;
+        if (!changed) return;
+        if (warn) Shake(message.rectTransform, 18f);
+        else if (text.Length > 0) Tween.Fade(message, 0f, 1f, 0.25f, Ease.OutCubic);
+    }
+
+    static void Shake(RectTransform r, float amount)
+    {
+        var rest = new Vector2(0, r.anchoredPosition.y);              // centred horizontally at rest
+        Tween.Run(r, "shake", 0.35f, Ease.Linear, k => r.anchoredPosition = rest + Vector2.right * Mathf.Sin(k * Mathf.PI * 6f) * amount * (1f - k),
+                  0f, () => r.anchoredPosition = rest);
+    }
+
+    // Level intro (M5): the header drops in, the counters pop and the Drop button slides up.
+    public void PlayIntro(bool full)
+    {
+        lastMoves = lastWaits = -1;
+        if (!full) return;
+        Tween.Fade(rootGroup, 0f, 1f, 0.25f, Ease.OutCubic);
+        var tr = title.rectTransform;
+        Tween.Anchored(tr, new Vector2(0, -30 + 90), new Vector2(0, -30), 0.5f, Ease.OutBack, 0.05f);
+        Tween.Fade(title, 0f, 1f, 0.3f, Ease.OutCubic, 0.05f);
+        Tween.Scale(counters, Vector3.one * 0.8f, Vector3.one, 0.4f, Ease.OutBack, 0.2f);
+        Tween.Anchored(dropRt, new Vector2(0, -260), DropRest, 0.5f, Ease.OutBack, 0.45f);
     }
 
     public void ShowWin(int level, int stars, int moves, int movesLimit, int waits, int waitsLimit, bool lastLevel)
@@ -239,10 +292,99 @@ public class GameHud : MonoBehaviour
         SetMark(winWaitsMarkSlot, waitsOk);
         UIKit.LabelOf(nextButton).text = lastLevel ? "All levels" : "Next level";
         win.transform.SetAsLastSibling();
+        if (winShown) return;
+        winShown = true;
+        winStarCount = stars;
         UIKit.SetVisible(win, true);
+        AnimateWin(stars);
     }
 
-    public void HideWin() => UIKit.SetVisible(win, false);
+    public void HideWin()
+    {
+        if (!winShown && !win.activeSelf) return;
+        winShown = false;
+        KillWinTweens();
+        foreach (Transform t in confetti) Destroy(t.gameObject);
+        UIKit.SetVisible(win, false);
+    }
+
+    // ---------- win screen motion (Figma M2) ----------
+    // Times follow the Figma timeline, shifted by 'Lead' so the goal pop (M1) plays first.
+    const float Lead = 0.25f;
+
+    void AnimateWin(int stars)
+    {
+        KillWinTweens();
+        Tween.Fade(winDim, 0f, Theme.Dim.a, 0.3f, Ease.OutCubic, Lead + 0.2f);
+        Tween.Fade(cardGroup, 0f, 1f, 0.2f, Ease.OutCubic, Lead + 0.3f);
+        Tween.Anchored(winCard, CardRest + Vector2.down * 520f, CardRest, 0.6f, Ease.Gentle, Lead + 0.3f);
+        for (int i = 0; i < 3; i++)
+        {
+            var s = winStars[i].transform;
+            float at = Lead + 0.9f + i * 0.22f;
+            Tween.Scale(s, Vector3.zero, Vector3.one, 0.55f, Ease.Bouncy, at);
+            if (i < stars) Tween.Rotate(s, -35f, 0f, 0.5f, Ease.OutBack, at);
+            else s.localRotation = Quaternion.identity;
+        }
+        for (int i = 0; i < winRows.Count; i++)
+        {
+            float at = Lead + 1.55f + i * 0.12f;
+            Tween.Fade(winRows[i], 0f, 1f, 0.3f, Ease.OutCubic, at);
+            Tween.Scale(winRows[i].transform, Vector3.one * 0.94f, Vector3.one, 0.35f, Ease.OutCubic, at);
+        }
+        actionsGroup.blocksRaycasts = false;                                   // taps before the buttons appear skip the animation
+        Tween.After(actionsGroup, "enable", Lead + 2.0f, () => actionsGroup.blocksRaycasts = true);
+        Tween.Fade(actionsGroup, 0f, 1f, 0.25f, Ease.OutCubic, Lead + 2.0f);
+        Tween.Scale(actionsGroup.transform, Vector3.one * 0.9f, Vector3.one, 0.45f, Ease.OutBack, Lead + 2.0f);
+        Tween.Bump(nextButton.transform, 1.06f, 0.5f, Lead + 2.6f);
+        Tween.After(confetti, "burst", Lead + 0.95f, () => Confetti(stars >= 3 ? 36 : 22));
+    }
+
+    void KillWinTweens()
+    {
+        Tween.Kill(winDim); Tween.Kill(cardGroup); Tween.Kill(winCard); Tween.Kill(actionsGroup); Tween.Kill(actionsGroup.transform);
+        Tween.Kill(nextButton.transform); Tween.Kill(confetti);
+        foreach (var s in winStars) Tween.Kill(s.transform);
+        foreach (var r in winRows) { Tween.Kill(r); Tween.Kill(r.transform); }
+    }
+
+    // Tap on the dim background: jump straight to the end state.
+    void FinishWinAnimation()
+    {
+        if (!winShown) return;
+        bool confettiPending = Tween.IsRunning(confetti, "burst");
+        KillWinTweens();
+        winDim.color = Theme.Dim;
+        cardGroup.alpha = 1f; winCard.anchoredPosition = CardRest;
+        foreach (var s in winStars) { s.transform.localScale = Vector3.one; s.transform.localRotation = Quaternion.identity; }
+        foreach (var r in winRows) { r.alpha = 1f; r.transform.localScale = Vector3.one; }
+        actionsGroup.alpha = 1f; actionsGroup.blocksRaycasts = true; actionsGroup.transform.localScale = Vector3.one; nextButton.transform.localScale = Vector3.one;
+        if (confettiPending) Confetti(winStarCount >= 3 ? 36 : 22);
+    }
+
+    static readonly Color[] ConfettiColors = { Theme.Orange, Theme.Blue, Theme.Green, Theme.Gold, UIKit.Purple };
+
+    void Confetti(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            var img = UIKit.Shape(confetti, "bit", ConfettiColors[i % ConfettiColors.Length], 6);
+            var r = img.rectTransform;
+            r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
+            r.sizeDelta = Random.value < 0.5f ? new Vector2(21, 36) : new Vector2(27, 27);
+            Vector2 p0 = new Vector2(Random.Range(-150f, 150f), CardRest.y + winCard.rect.height * 0.5f - 40f);   // from the top edge of the card
+            Vector2 v = new Vector2(Random.Range(-900f, 900f), Random.Range(700f, 1500f));
+            float spin = Random.Range(-720f, 720f), life = Random.Range(1.3f, 1.8f);
+            var go = img.gameObject;
+            Tween.Run(img, "fly", life, Ease.Linear, k =>
+            {
+                float t = k * life;
+                r.anchoredPosition = p0 + v * t + 0.5f * new Vector2(0f, -2600f) * t * t;
+                r.localRotation = Quaternion.Euler(0, 0, spin * t);
+                var c = img.color; c.a = k < 0.7f ? 1f : 1f - (k - 0.7f) / 0.3f; img.color = c;
+            }, 0f, () => Destroy(go));
+        }
+    }
 
     // Screen pixels covered by the HUD at the top and bottom (including notches), so the board is framed between them.
     float UnitsToPixels => canvas != null && canvas.scaleFactor > 0f ? canvas.scaleFactor : Screen.width / 1080f;

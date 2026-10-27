@@ -16,6 +16,8 @@ public class MenuController : MonoBehaviour
     RectTransform listContent;
     ScrollRect scroll;
     TextMeshProUGUI mainStars, levelStars, continueText, unlockLabel;
+    RectTransform hero, settingsCard;
+    Vector2 heroRest;
 
     // Level select chapters: (first, last, title)
     static readonly (int a, int b, string title)[] Chapters =
@@ -34,11 +36,18 @@ public class MenuController : MonoBehaviour
         BuildMain();
         BuildLevelSelect();
         BuildSettings();
+        levelPanel.SetActive(false);                            // the main menu fades in on launch
         ShowMain();
     }
 
     void Update()
     {
+        if (hero != null && mainPanel.activeSelf)               // the hero board floats gently on the main menu
+        {
+            float t = Time.unscaledTime;
+            hero.anchoredPosition = heroRest + Vector2.up * Mathf.Sin(t * Mathf.PI * 2f / 3.2f) * 14f;
+            hero.localRotation = Quaternion.Euler(0, 0, 6f + Mathf.Sin(t * Mathf.PI * 2f / 4.4f) * 1.2f);
+        }
         if (!Input.GetKeyDown(KeyCode.Escape)) return;          // Android back button
         if (settingsPanel.activeSelf) settingsPanel.SetActive(false);
         else if (levelPanel.activeSelf) ShowMain();
@@ -49,9 +58,8 @@ public class MenuController : MonoBehaviour
     public void ShowMain()
     {
         game.EnterMenu();
-        mainPanel.SetActive(true); mainPanel.transform.SetAsLastSibling();
-        levelPanel.SetActive(false);
         settingsPanel.SetActive(false);
+        Show(mainPanel);
         mainStars.text = $"{PipeProgress.TotalStars()} / {LevelCurve.LevelCount * 3}";
         continueText.text = $"Continue from level {PipeProgress.LastLevel}";
     }
@@ -59,10 +67,19 @@ public class MenuController : MonoBehaviour
     public void ShowLevelSelect()
     {
         game.EnterMenu();
-        mainPanel.SetActive(false);
         settingsPanel.SetActive(false);
-        levelPanel.SetActive(true); levelPanel.transform.SetAsLastSibling();
+        bool fromMain = mainPanel.activeSelf;
+        Show(levelPanel);
         RebuildList();
+        int gi = 0;                                                 // chapter groups settle in one after another
+        foreach (Transform g in listContent)
+        {
+            if (!g.gameObject.activeSelf) continue;
+            var cg = g.GetComponent<CanvasGroup>(); if (cg == null) cg = g.gameObject.AddComponent<CanvasGroup>();
+            float at = (fromMain ? 0.18f : 0.08f) + Mathf.Min(gi++, 6) * 0.06f;
+            Tween.Fade(cg, 0f, 1f, 0.3f, Ease.OutCubic, at);
+            Tween.Scale(g, Vector3.one * 0.96f, Vector3.one, 0.4f, Ease.OutBack, at);
+        }
         Canvas.ForceUpdateCanvases();
         float total = listContent.rect.height, view = scroll.viewport.rect.height;
         var target = listContent.Find("Level " + CurrentLevel()) as RectTransform;
@@ -76,11 +93,66 @@ public class MenuController : MonoBehaviour
     void PlayLevel(int level)
     {
         if (!PipeProgress.Unlocked(level, unlockAllLevels)) return;
-        mainPanel.SetActive(false);
-        levelPanel.SetActive(false);
         settingsPanel.SetActive(false);
+        Show(null);                                                 // the menu zooms away and the level intro plays underneath
         PipeProgress.LastLevel = level;
         game.StartLevelNumber(level);
+    }
+
+    // ---------- screen transitions (Figma M5) ----------
+    static CanvasGroup Group(GameObject go)
+    {
+        var g = go.GetComponent<CanvasGroup>();
+        return g != null ? g : go.AddComponent<CanvasGroup>();
+    }
+
+    // main -> levels slides left, levels -> main slides right, game -> menu fades in, menu -> game zooms out (1.12) and fades.
+    void Show(GameObject target)
+    {
+        GameObject prev = null;
+        foreach (var p in new[] { mainPanel, levelPanel })
+            if (p != target && p.activeSelf) prev = p;
+        Tween.Kill(this, "panel");
+        foreach (var p in new[] { mainPanel, levelPanel })
+        {
+            var r = (RectTransform)p.transform;
+            r.anchoredPosition = Vector2.zero; r.localScale = Vector3.one;
+            var g = Group(p); g.alpha = 1f; g.blocksRaycasts = true;
+            if (p != target && p != prev) p.SetActive(false);
+        }
+        if (target != null) { target.SetActive(true); target.transform.SetAsLastSibling(); }
+
+        if (target == null)
+        {
+            if (prev == null) return;
+            var pr = (RectTransform)prev.transform; var pg = Group(prev);
+            pg.blocksRaycasts = false;
+            Tween.Run(this, "panel", 0.4f, Ease.OutCubic, k => { pr.localScale = Vector3.one * Mathf.Lerp(1f, 1.12f, k); pg.alpha = 1f - k; },
+                      0f, () => { prev.SetActive(false); pr.localScale = Vector3.one; pg.alpha = 1f; pg.blocksRaycasts = true; });
+            return;
+        }
+        var tr = (RectTransform)target.transform; var tg = Group(target);
+        if (prev == null)
+        {
+            Tween.Run(this, "panel", 0.3f, Ease.OutCubic, k => { tg.alpha = k; tr.localScale = Vector3.one * Mathf.Lerp(1.04f, 1f, k); });
+            return;
+        }
+        float dir = target == levelPanel ? 1f : -1f;              // levels come in from the right, main from the left
+        float w = safe.rect.width;
+        var from = (RectTransform)prev.transform; var fg = Group(prev);
+        fg.blocksRaycasts = false;
+        Tween.Run(this, "panel", 0.45f, Ease.InOutCubic, k =>
+        {
+            tr.anchoredPosition = new Vector2(Mathf.Lerp(dir * w, 0f, k), 0f);
+            from.anchoredPosition = new Vector2(Mathf.Lerp(0f, -dir * w * 0.35f, k), 0f);
+        }, 0f, () => { prev.SetActive(false); from.anchoredPosition = Vector2.zero; fg.blocksRaycasts = true; });
+    }
+
+    void ShowSettings()
+    {
+        settingsPanel.SetActive(true); settingsPanel.transform.SetAsLastSibling();
+        Tween.Fade(Group(settingsPanel), 0f, 1f, 0.2f, Ease.OutCubic);
+        Tween.Scale(settingsCard, Vector3.one * 0.9f, Vector3.one, 0.35f, Ease.OutBack);
     }
 
     // The level the player should do next: the first one without stars.
@@ -104,7 +176,7 @@ public class MenuController : MonoBehaviour
 
         var settings = UIKit.IconButton(panel, "Settings", skin.iconSettings);          // pinned to the safe-area corner
         UIKit.Place(settings.GetComponent<RectTransform>(), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -12), new Vector2(192, 192));
-        settings.onClick.AddListener(() => { settingsPanel.SetActive(true); settingsPanel.transform.SetAsLastSibling(); });
+        settings.onClick.AddListener(ShowSettings);
 
         BuildHero(frame);
 
@@ -131,7 +203,8 @@ public class MenuController : MonoBehaviour
     void BuildHero(RectTransform frame)
     {
         var skin = UIKit.Skin;
-        var hero = UIKit.Place(UIKit.Rect("Hero", frame), new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -504), new Vector2(648, 648));
+        hero = UIKit.Place(UIKit.Rect("Hero", frame), new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -504), new Vector2(648, 648));
+        heroRest = hero.anchoredPosition;
         hero.localRotation = Quaternion.Euler(0, 0, 6);
         var board = UIKit.Shape(hero, "board", Theme.Board, 66); UIKit.Stretch(board.rectTransform);
         const float pitch = 196f, pad = 30f, tile = 182f;
@@ -314,6 +387,7 @@ public class MenuController : MonoBehaviour
         settingsPanel = UIKit.Stretch(UIKit.Rect("Settings", canvas.transform)).gameObject;
         settingsPanel.AddComponent<Image>().color = Theme.Dim;
         var card = UIKit.Place(UIKit.Rect("Card", settingsPanel.transform), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, 900));
+        settingsCard = card;
         var bg = UIKit.Shape(card, "bg", Theme.Card, 84); UIKit.Stretch(bg.rectTransform); bg.raycastTarget = true;
         var title = UIKit.Text(card, "Settings", skin.display, 78, Theme.Ink);
         UIKit.TopCenter(title.rectTransform, 72, 760, 110);

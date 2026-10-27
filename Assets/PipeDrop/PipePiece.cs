@@ -81,6 +81,70 @@ public class PipePiece : MonoBehaviour
     public void SetSorting(int baseOrder) { foreach (var i in sprites) i.sr.sortingOrder = i.order + baseOrder; }
     public void SetAlpha(float a) { foreach (var i in sprites) i.sr.color = new Color(i.col.r, i.col.g, i.col.b, i.col.a * a); }
 
+    // ---- motion (Figma M1/M4/M5). Only the art sprite moves, never the colliders, so physics is unaffected. ----
+    public bool HasArt => artRenderer != null;
+    float ArtRest => GameManager.TileArtScale;
+
+    // Tints every sprite toward 'c' by k (0 = normal). Used for the red flash on a rejected drop.
+    public void Flash(Color c, float k)
+    {
+        foreach (var i in sprites) { var col = Color.Lerp(i.col, new Color(c.r, c.g, c.b, i.col.a), k); i.sr.color = col; }
+    }
+
+    public void ResetArt()
+    {
+        if (!HasArt) return;
+        var a = artRenderer.transform;
+        Tween.Kill(a, "art");
+        a.localPosition = Vector3.zero; a.localScale = Vector3.one * ArtRest;
+    }
+
+    // Dropped into a cell: glides from the drop point, squashes to 0.9 and settles with a bounce.
+    public void Snap(Vector3 fromWorld, float fromScale = 1.12f)
+    {
+        if (!HasArt) return;
+        var a = artRenderer.transform; float rest = ArtRest;
+        Tween.Run(a, "art", 0.45f, Ease.Linear, k =>
+        {
+            float m = Mathf.Min(1f, k / 0.25f);
+            a.position = Vector3.LerpUnclamped(fromWorld, transform.position, Tween.Evaluate(Ease.OutCubic, m));
+            float s = k < 0.25f ? Mathf.Lerp(fromScale, 0.9f, Tween.Evaluate(Ease.InCubic, k / 0.25f))
+                                : Mathf.LerpUnclamped(0.9f, 1f, Tween.Evaluate(Ease.Bouncy, (k - 0.25f) / 0.75f));
+            a.localScale = Vector3.one * rest * s;
+        }, 0f, () => { a.localPosition = Vector3.zero; a.localScale = Vector3.one * rest; });
+    }
+
+    // Swapped out of a cell: the art slides over from where it was.
+    public void SlideFrom(Vector3 fromWorld)
+    {
+        if (!HasArt) return;
+        var a = artRenderer.transform; float rest = ArtRest;
+        Tween.Run(a, "art", 0.28f, Ease.OutCubic, k => { a.position = Vector3.LerpUnclamped(fromWorld, transform.position, k); a.localScale = Vector3.one * rest; },
+                  0f, () => a.localPosition = Vector3.zero);
+    }
+
+    // Level intro: grows in from nothing.
+    public void PopIn(float delay)
+    {
+        if (!HasArt) return;
+        var a = artRenderer.transform; float rest = ArtRest;
+        a.localPosition = Vector3.zero;
+        Tween.Run(a, "art", 0.38f, Ease.OutBack, k => a.localScale = Vector3.one * rest * Mathf.Max(0f, k), delay);
+    }
+
+    // Goal reached: quick grow to 'amount' and a bouncy settle.
+    public void Pop(float amount = 1.18f, float duration = 0.5f, float delay = 0f)
+    {
+        if (!HasArt) return;
+        var a = artRenderer.transform; float rest = ArtRest;
+        Tween.Run(a, "art", duration, Ease.Linear, k =>
+        {
+            float s = k < 0.3f ? Mathf.Lerp(1f, amount, Tween.Evaluate(Ease.OutCubic, k / 0.3f))
+                               : Mathf.LerpUnclamped(amount, 1f, Tween.Evaluate(Ease.Bouncy, (k - 0.3f) / 0.7f));
+            a.localScale = Vector3.one * rest * s;
+        }, delay);
+    }
+
     // Gate: the bar blocks the channel until a ball sits on the plate.
     public void SetGateOpen(bool open, bool force = false)
     {

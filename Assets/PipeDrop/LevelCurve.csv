@@ -1,10 +1,10 @@
 level,board,balls,paths_cross,mechanics,solution_pieces,pre_placed,spares,tray_at_start,short_by,rocks,gaps,gates,one_way_pieces,move_star_limit,wait_star_limit
 1,3x3,1,no,,2,0,2,4,0,0,0,0,0,8,0
-2,3x3,1,no,,2,0,2,4,0,0,0,0,0,8,0
-3,3x3,1,no,,2,0,2,4,0,0,0,0,0,8,0
+2,3x3,1,no,,3,0,2,5,0,0,0,0,0,9,0
+3,3x3,1,no,,3,0,2,5,0,0,0,0,1,9,0
 4,4x4,1,no,,3,0,2,5,0,0,0,0,0,9,0
-5,4x4,1,no,,3,0,2,5,0,0,0,0,0,9,0
-6,4x4,1,no,,3,0,2,5,0,1,0,0,1,8,0
+5,4x4,1,no,,4,0,2,6,0,0,0,0,0,10,0
+6,4x4,1,no,,4,0,2,6,0,1,0,0,0,9,0
 7,4x4,1,no,,5,0,2,7,0,1,0,0,1,10,0
 8,4x4,1,no,,5,0,2,7,0,1,0,0,0,10,0
 9,5x5,1,no,,9,2,1,8,0,1,0,0,1,14,0
@@ -27,7 +27,7 @@ level,board,balls,paths_cross,mechanics,solution_pieces,pre_placed,spares,tray_a
 26,7x7,1,no,plates & gates,12,6,0,6,0,5,0,1,2,14,0
 27,7x7,1,no,plates & gates,11,6,0,5,0,5,0,1,1,13,0
 28,7x7,1,no,plates & gates,14,7,0,7,0,5,0,1,1,16,0
-29,7x7,1,no,plates & gates,17,8,0,9,0,5,0,1,2,19,0
+29,7x7,1,no,plates & gates,16,8,0,8,0,5,0,1,2,18,0
 30,7x7,2,yes,gap,19,10,0,9,0,2,1,0,1,20,0
 31,7x7,1,no,gap,11,6,0,5,0,5,1,0,0,12,0
 32,7x7,1,no,gap,13,6,0,7,0,5,1,0,2,14,0

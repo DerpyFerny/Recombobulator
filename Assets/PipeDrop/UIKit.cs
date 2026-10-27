@@ -209,18 +209,39 @@ public class SafeArea : MonoBehaviour
     }
 }
 
-// Pushes a button's face down while pressed, like the Figma chunky buttons.
+// Pushes a button's face down while pressed, like the Figma chunky buttons (M3): a quick sink, then a springy release.
 public class PressSink : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
 {
     public RectTransform target;
     public float distance = 9f;
-    bool down;
+    bool down, hasRest;
+    Vector2 rest;
 
-    public void OnPointerDown(PointerEventData e) { if (!down && target != null) { target.anchoredPosition += Vector2.down * distance; down = true; } }
-    public void OnPointerUp(PointerEventData e) => Release();
-    public void OnPointerExit(PointerEventData e) => Release();
-    void OnDisable() => Release();
-    void Release() { if (down && target != null) { target.anchoredPosition -= Vector2.down * distance; down = false; } }
+    public void OnPointerDown(PointerEventData e)
+    {
+        if (down || target == null) return;
+        if (!hasRest || !Tween.IsRunning(target, "anchored")) { rest = target.anchoredPosition; hasRest = true; }
+        down = true;
+        Tween.Anchored(target, target.anchoredPosition, rest + Vector2.down * distance, 0.07f, Ease.OutCubic);
+    }
+    public void OnPointerUp(PointerEventData e) => Release(true);
+    public void OnPointerExit(PointerEventData e) => Release(true);
+    void OnDisable() => Release(false);
+
+    void Release(bool animate)
+    {
+        if (!down || target == null) return;
+        down = false;
+        if (animate && isActiveAndEnabled) Tween.Anchored(target, target.anchoredPosition, rest, 0.35f, Ease.Bouncy);
+        else { Tween.Kill(target, "anchored"); target.anchoredPosition = rest; }
+    }
+}
+
+// Calls an action when the background of a popup is tapped (used to skip the win animation).
+public class TapHandler : MonoBehaviour, IPointerClickHandler
+{
+    public System.Action onTap;
+    public void OnPointerClick(PointerEventData e) => onTap?.Invoke();
 }
 
 // Shrinks a fixed-size design frame so it always fits its parent (e.g. a short tablet screen).
