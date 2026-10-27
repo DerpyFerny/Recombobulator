@@ -1,12 +1,98 @@
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
+
+// Tiny deterministic random generator: level N is identical on every device and every Unity version.
+public class LevelRng
+{
+    uint s;
+    public LevelRng(int seed)
+    {
+        s = (uint)seed * 2654435761u + 0x9E3779B9u;
+        if (s == 0) s = 1;
+        for (int i = 0; i < 4; i++) NextUInt();
+    }
+    uint NextUInt() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    public int Next(int max) => max <= 1 ? 0 : (int)(NextUInt() % (uint)max);
+    public double NextDouble() => (NextUInt() & 0xFFFFFF) / 16777216.0;
+}
 
 public class LevelData
 {
-    public int size;
-    public int ballCol;               // ball tile sits at (ballCol, row 0)
-    public int goalCol;               // goal tile sits at (goalCol, row size-1)
-    public List<PieceData> tray;      // path pieces + 2 spares, shuffled
+    public int level, size;
+    public int[] ballCols, goalCols;          // pair i = ball i + goal i (same colour); 1 or 2 pairs
+    public int Pairs => ballCols.Length;
+    public bool crossing;                     // two-ball level whose paths must cross (needs a cross piece)
+    public Vector2Int[] ballCells, goalCells; // start tile / goal tile of each pair (top and bottom row, or anywhere on lift levels)
+    public Sides[] goalOpen;                  // open side of each goal tile (N = the ball falls in from above)
+    public bool freeLayout;                   // lift levels: start and goal can be anywhere on the board
+    public bool HasLifts { get { foreach (var sp in solutionPieces) if (sp.data.lift) return true; return false; } }
+
+    public List<PieceData> tray = new List<PieceData>();   // pieces the player must place
+    public List<(Vector2Int cell, PieceData data)> prefilled =
+        new List<(Vector2Int, PieceData)>();                // pre-placed pieces, starting in RANDOM cells (big levels)
+    public List<Vector2Int> rocks = new List<Vector2Int>(); // blocked cells: nothing can be placed here
+    public List<(Vector2Int cell, PieceData data)> solutionPieces =
+        new List<(Vector2Int, PieceData)>();                // the intended solution (tests / hints)
+
+    // ---- mechanics (levels 20-35) ----
+    public bool shortOnPipe;                  // tray is short: empty cells hold the ball, reuse pieces it has passed
+    public int shortBy;
+    public List<(Vector2Int from, Vector2Int to)> recycle = new List<(Vector2Int, Vector2Int)>(); // intended reuse moves
+    public int[] weightCols = new int[0];     // grey weight balls (top row); weight i rolls to plates[i]
+    public List<Vector2Int> plates = new List<Vector2Int>();
+    public List<Vector2Int> gates = new List<Vector2Int>();  // open only while a ball sits on a plate
+    public List<Vector2Int> gaps = new List<Vector2Int>();   // pits: nothing can be placed, the ball must be boosted over
+    public bool HasGates => gates.Count > 0;
+    public bool HasGaps => gaps.Count > 0;
+
+    public int parMoves;              // fewest moves a perfect solve needs: one per piece of the solution
+    public int starMoves;             // finish in this many moves or fewer for the move star
+    public int starWaits;             // third star: the ball may wait at most this many times (0, or the pieces a short-on-pipe level is missing)
+}
+
+// The difficulty curve for levels 1-50. Everything that changes with the level number lives here.
+public static class LevelCurve
+{
+    public const int LevelCount = 50;
+
+    public static bool TwoBalls(int level) => level % 10 == 0;                     // 10, 20, 30, 40, 50
+    public static bool Crossing(int level) => TwoBalls(level) && level >= 30;      // 30, 40, 50: the paths must cross
+    public static int Size(int level) => level <= 3 ? 3 : level <= 8 ? 4 : level <= 14 ? 5 : level <= 22 ? 6 : 7;
+    public static int Rocks(int level, int n) => level < 6 ? 0 : Mathf.Min(n - 2, 1 + (level - 6) / 5);
+    public static float OneWayChance(int level) => level < 3 ? 0f : Mathf.Min(0.45f, 0.08f + 0.01f * level);
+    public static int Spares(int n) => n <= 4 ? 2 : n == 5 ? 1 : 0;
+    public static float PrefillFraction(int n) => n <= 4 ? 0f : n == 5 ? 0.25f : n == 6 ? 0.4f : 0.5f;
+    public static int MoveSlack(int level) => Mathf.Max(0, 6 - level / 6);          // extra moves allowed for the move star
+    // Third star: the ball must not wait for a pipe (short-on-pipe levels allow one wait per missing piece).
+
+    // Mechanics: 20-24 short on pipe, 25-29 plates & gates, 30-33 gaps, 34-35 combined.
+    public static int ShortBy(int level)
+    {
+        switch (level)
+        {
+            case 20: case 21: case 22: case 35: return 1;
+            case 23: case 24: case 34: return 2;
+            default: return 0;
+        }
+    }
+    public static bool Gates(int level) => (level >= 25 && level <= 29) || level == 35;
+    public static bool Gap(int level) => level >= 30 && level <= 35;
+
+    // Lift pipes: 40-45 put the start and goal anywhere; every climb is made of lift pipes.
+    public static bool FreeLayout(int level) => level >= 40 && level <= 45;
+    public static int MinLifts(int level) => level <= 42 ? 1 : 2;              // upward steps each path must contain
+    public static bool GoalAboveStart(int level) => level >= 44 && level <= 45;
+
+    public static string Mechanics(int level)
+    {
+        var parts = new List<string>();
+        if (ShortBy(level) > 0) parts.Add("short on pipe");
+        if (Gates(level)) parts.Add("plates & gates");
+        if (Gap(level)) parts.Add("gap");
+        if (FreeLayout(level)) parts.Add("lifts + start/goal anywhere");
+        return parts.Count == 0 ? "" : string.Join(" + ", parts);
+    }
 }
 
 public static class LevelGenerator
@@ -21,58 +107,578 @@ public static class LevelGenerator
         new[] { N | E | S | W }                               // cross
     };
 
-    public static LevelData Generate(int level, System.Random rng = null)
+    // Level N always produces exactly the same layout.
+    // Mechanic levels use extra random numbers; every other level draws exactly the same numbers as before.
+    public static LevelData Generate(int level)
     {
-        rng ??= new System.Random();
-        int n = Mathf.Min(7, 2 + level);            // level 1 = 3x3 ... level 5+ = 7x7
-        int a = rng.Next(n), b = rng.Next(n);
+        level = Mathf.Clamp(level, 1, LevelCurve.LevelCount);
+        var rng = new LevelRng(7001 + level * 131);
+        if (LevelCurve.FreeLayout(level)) return GenerateFree(level, rng);
+        int n = LevelCurve.Size(level);
+        int pairs = LevelCurve.TwoBalls(level) ? 2 : 1;
+        bool crossing = LevelCurve.Crossing(level);
+        int wantRocks = LevelCurve.Rocks(level, n);
+        int shortBy = LevelCurve.ShortBy(level);
+        bool gates = LevelCurve.Gates(level);
+        bool gap = LevelCurve.Gap(level);
 
-        // Walk down the middle rows; horizontal runs are capped at 2 cells so the ball keeps momentum.
-        var path = new List<Vector2Int>();          // (col, row)
-        int ec = a;
-        for (int r = 1; r < n - 1; r++)
+        var a = new int[pairs];
+        var b = new int[pairs];
+        var paths = new List<List<Vector2Int>>();
+        var rocks = new List<Vector2Int>();
+        var gapCells = new HashSet<Vector2Int>();
+        var boosterCells = new HashSet<Vector2Int>();
+        int weightCol = -1;
+        Vector2Int gateCell = new Vector2Int(-1, -1), plateCell = new Vector2Int(-1, -1);
+        var weightPath = new List<Vector2Int>();
+        List<(Vector2Int from, Vector2Int to)> recycle = new List<(Vector2Int, Vector2Int)>();
+        bool built = false;
+
+        // Pick columns and rocks, then try to route the path(s). If the board is too cramped, use fewer rocks.
+        for (int attempt = 0; attempt < 50000 && !built; attempt++)
         {
-            int xc = (r == n - 2) ? b : Mathf.Clamp(ec + rng.Next(5) - 2, 0, n - 1);
-            if (r == n - 3) xc = Mathf.Clamp(xc, b - 2, b + 2);
-            int step = ec <= xc ? 1 : -1;
-            for (int c = ec; ; c += step)
+            PickColumns(n, pairs, crossing, rng, a, b);
+            if (gates) { do { weightCol = rng.Next(n); } while (System.Array.IndexOf(a, weightCol) >= 0); }
+            int count = Mathf.Max(0, wantRocks - attempt / 600);
+            var keep = new List<Vector2Int>();
+            if (gates) keep.Add(new Vector2Int(weightCol, 1));
+            rocks = PickRocks(n, a, b, count, rng, keep);
+            int gapRow = gap ? 1 + rng.Next(n - 2) : -1;
+            gapCells.Clear(); boosterCells.Clear();
+            built = TryBuildAll(n, a, b, rocks, crossing, rng, paths, gapRow, gapCells, boosterCells);
+            if (!built) continue;
+            if (gates && !TryBuildWeight(n, weightCol, rocks, paths, gapCells, boosterCells, rng, out gateCell, out plateCell, weightPath)) { built = false; continue; }
+            if (shortBy > 0)
             {
-                path.Add(new Vector2Int(c, r));
-                if (c == xc) break;
+                recycle = PickRecycles(paths, gapCells, boosterCells, gates ? gateCell : new Vector2Int(-1, -1), shortBy, rng);
+                if (recycle == null) { built = false; continue; }
             }
-            ec = xc;
         }
+        if (!built) Debug.LogError("LevelGenerator: could not build level " + level);
 
-        var tray = new List<PieceData>();
-        for (int i = 0; i < path.Count; i++)
+        // Union of the path cells: each cell gets one piece (a cross where the two paths meet).
+        // Gap cells get no piece (they are pits), the gate cell gets a fixed gate tile instead.
+        var order = new List<Vector2Int>();
+        var masks = new Dictionary<Vector2Int, Sides>();
+        var outs = new Dictionary<Vector2Int, Sides>();
+        var owners = new Dictionary<Vector2Int, int>();
+        var allPaths = new List<List<Vector2Int>>(paths);
+        if (gates) allPaths.Add(weightPath);
+        foreach (var path in allPaths)
+            for (int i = 0; i < path.Count; i++)
+            {
+                Vector2Int p = path[i];
+                if (gapCells.Contains(p) || (gates && p == gateCell)) continue;
+                Vector2Int prev = i > 0 ? path[i - 1] : new Vector2Int(p.x, p.y - 1);
+                Vector2Int next = i < path.Count - 1 ? path[i + 1] : new Vector2Int(p.x, p.y + 1);
+                Sides inSide = SideUtil.FromDelta(prev.x - p.x, prev.y - p.y);
+                Sides outSide = SideUtil.FromDelta(next.x - p.x, next.y - p.y);
+                if (masks.ContainsKey(p)) { masks[p] |= inSide | outSide; owners[p]++; }
+                else { order.Add(p); masks[p] = inSide | outSide; outs[p] = outSide; owners[p] = 1; }
+            }
+
+        var removed = new HashSet<Vector2Int>();
+        var noOneWay = new HashSet<Vector2Int>();
+        foreach (var rc in recycle) { removed.Add(rc.to); noOneWay.Add(rc.to); noOneWay.Add(rc.from); }
+
+        var data = new LevelData { level = level, size = n, ballCols = a, goalCols = b, crossing = crossing };
+        foreach (var p in order)
         {
-            Vector2Int p = path[i];
-            Vector2Int prev = i > 0 ? path[i - 1] : new Vector2Int(p.x, p.y - 1);
-            Vector2Int next = i < path.Count - 1 ? path[i + 1] : new Vector2Int(p.x, p.y + 1);
-            Sides inSide = SideUtil.FromDelta(prev.x - p.x, prev.y - p.y);
-            Sides outSide = SideUtil.FromDelta(next.x - p.x, next.y - p.y);
-            Sides open = inSide | outSide;
-            bool oneWay = SideUtil.IsStraight(open) && level > 1 && rng.NextDouble() < 0.3;
-            tray.Add(new PieceData { open = open, oneWay = oneWay ? outSide : Sides.None });
+            Sides open = masks[p];
+            bool isBooster = boosterCells.Contains(p);
+            bool oneWay = owners[p] == 1 && SideUtil.IsStraight(open) && !isBooster && !noOneWay.Contains(p)
+                          && rng.NextDouble() < LevelCurve.OneWayChance(level);
+            var piece = new PieceData { open = open, oneWay = (oneWay || isBooster) ? outs[p] : Sides.None, booster = isBooster };
+            data.solutionPieces.Add((p, piece));
         }
 
-        // Two spare pieces that may or may not help.
-        for (int i = 0; i < 2; i++)
+        // Which solution pieces start already on the board (big levels only)? Pieces the tray is short of never do.
+        var candidates = new List<int>();
+        for (int i = 0; i < order.Count; i++) if (!removed.Contains(order[i])) candidates.Add(i);
+        int preCount = Mathf.RoundToInt(candidates.Count * LevelCurve.PrefillFraction(n));
+        var idx = new List<int>(candidates);
+        Shuffle(idx, rng);
+        var pre = new HashSet<int>(idx.GetRange(0, preCount));
+
+        var prePieces = new List<(Vector2Int home, PieceData piece)>();
+        for (int i = 0; i < order.Count; i++)
+        {
+            if (removed.Contains(order[i])) continue;              // short on pipe: this one has to be reused
+            if (pre.Contains(i)) prePieces.Add(data.solutionPieces[i]);
+            else data.tray.Add(data.solutionPieces[i].data);
+        }
+
+        // Pre-placed pieces start in RANDOM cells: never their own solution cell, a fixed tile, a rock or a gap.
+        var rockSet = new HashSet<Vector2Int>(rocks);
+        var tiles = new HashSet<Vector2Int>();
+        for (int i = 0; i < pairs; i++) { tiles.Add(new Vector2Int(a[i], 0)); tiles.Add(new Vector2Int(b[i], n - 1)); }
+        if (gates) { tiles.Add(new Vector2Int(weightCol, 0)); tiles.Add(plateCell); tiles.Add(gateCell); }
+        var free = new List<Vector2Int>();
+        for (int r = 0; r < n; r++)
+            for (int c = 0; c < n; c++)
+            {
+                var cell = new Vector2Int(c, r);
+                if (!tiles.Contains(cell) && !rockSet.Contains(cell) && !gapCells.Contains(cell)) free.Add(cell);
+            }
+        Shuffle(free, rng);
+        foreach (var pp in prePieces)
+        {
+            int pick = free.FindIndex(cell => cell != pp.home);
+            data.prefilled.Add((free[pick], pp.piece));
+            free.RemoveAt(pick);
+        }
+
+        // Spare pieces: fewer on big boards so the player has fewer choices.
+        for (int i = 0; i < LevelCurve.Spares(n); i++)
         {
             Sides[] group = Shapes[rng.Next(Shapes.Length)];
             Sides open = group[rng.Next(group.Length)];
             Sides ow = Sides.None;
             if (SideUtil.IsStraight(open) && rng.NextDouble() < 0.3)
                 ow = open == (N | S) ? (rng.Next(2) == 0 ? N : S) : (rng.Next(2) == 0 ? E : W);
-            tray.Add(new PieceData { open = open, oneWay = ow });
+            data.tray.Add(new PieceData { open = open, oneWay = ow });
+        }
+        Shuffle(data.tray, rng);
+
+        data.rocks = rocks;
+        data.shortOnPipe = shortBy > 0;
+        data.shortBy = recycle.Count;
+        data.recycle = recycle;
+        data.gaps = new List<Vector2Int>(gapCells);
+        if (gates)
+        {
+            data.weightCols = new[] { weightCol };
+            data.plates.Add(plateCell);
+            data.gates.Add(gateCell);
+        }
+        data.ballCells = new Vector2Int[pairs]; data.goalCells = new Vector2Int[pairs]; data.goalOpen = new Sides[pairs];
+        for (int i = 0; i < pairs; i++) { data.ballCells[i] = new Vector2Int(a[i], 0); data.goalCells[i] = new Vector2Int(b[i], n - 1); data.goalOpen[i] = Sides.N; }
+        data.parMoves = order.Count;                              // every solution piece needs at least one move
+        data.starMoves = data.parMoves + LevelCurve.MoveSlack(level);
+        data.starWaits = recycle.Count;                           // only short-on-pipe levels force the ball to wait
+        return data;
+    }
+
+    // ---------- free layout (levels 40-45): start and goal anywhere, lift pipes carry the ball up ----------
+    static LevelData GenerateFree(int level, LevelRng rng)
+    {
+        int n = LevelCurve.Size(level);
+        int pairs = LevelCurve.TwoBalls(level) ? 2 : 1;
+        int minLifts = LevelCurve.MinLifts(level);
+        bool goalAbove = LevelCurve.GoalAboveStart(level);
+        int wantRocks = pairs == 2 ? 2 : 3;
+        Sides[] dirs = { N, E, S, W };
+        var starts = new Vector2Int[pairs];
+        var goals = new Vector2Int[pairs];
+        var gopen = new Sides[pairs];
+        var paths = new List<List<Vector2Int>>();
+        var rocks = new List<Vector2Int>();
+        bool built = false;
+
+        for (int attempt = 0; attempt < 20000 && !built; attempt++)
+        {
+            var tiles = new HashSet<Vector2Int>();
+            var ends = new List<(Vector2Int exit, Vector2Int entry)>();   // cell under each start, cell in front of each goal
+            bool ok = true;
+            for (int i = 0; i < pairs && ok; i++)
+            {
+                var s = new Vector2Int(rng.Next(n), rng.Next(n - 1));      // start tile: the ball drops out of its bottom
+                var g = new Vector2Int(rng.Next(n), rng.Next(n));
+                var gs = dirs[rng.Next(4)];                                 // goal opens on any side
+                var exit = s + new Vector2Int(0, 1);
+                var entry = g + SideUtil.GridDelta(gs);
+                ok = InBoard(n, entry) && s != g && exit != g && entry != s && exit != entry
+                     && !tiles.Contains(s) && !tiles.Contains(g) && !tiles.Contains(exit) && !tiles.Contains(entry)
+                     && Mathf.Abs(s.x - g.x) + Mathf.Abs(s.y - g.y) >= 3
+                     && (!goalAbove || g.y < s.y);
+                foreach (var e in ends)
+                    if (e.exit == exit || e.entry == entry || e.exit == entry || e.entry == exit || e.exit == s || e.exit == g || e.entry == s || e.entry == g) ok = false;
+                if (!ok) break;
+                starts[i] = s; goals[i] = g; gopen[i] = gs;
+                tiles.Add(s); tiles.Add(g);
+                ends.Add((exit, entry));
+            }
+            if (!ok) continue;
+
+            rocks = new List<Vector2Int>();
+            int count = Mathf.Max(0, wantRocks - attempt / 3000);
+            for (int k = 0; k < 40 && rocks.Count < count; k++)
+            {
+                var c = new Vector2Int(rng.Next(n), rng.Next(n));
+                bool free = !tiles.Contains(c) && !rocks.Contains(c);
+                foreach (var e in ends) if (e.exit == c || e.entry == c) free = false;
+                if (free) rocks.Add(c);
+            }
+            var blocked = new HashSet<Vector2Int>(tiles);
+            foreach (var r in rocks) blocked.Add(r);
+            paths.Clear();
+            for (int i = 0; i < pairs && ok; i++)
+            {
+                var mine = new HashSet<Vector2Int>(blocked);
+                for (int j = 0; j < pairs; j++) if (j != i) { mine.Add(ends[j].exit); mine.Add(ends[j].entry); }
+                var p = RandomPath(n, ends[i].exit, ends[i].entry, mine, rng, 20);
+                if (p == null || p.Count < 6) { ok = false; break; }
+                int ups = 0;                                              // upward steps, including the one into the goal
+                for (int k = 0; k < p.Count; k++) { var next = k < p.Count - 1 ? p[k + 1] : goals[i]; if (next.y < p[k].y) ups++; }
+                if (ups < minLifts) { ok = false; break; }
+                paths.Add(p);
+                foreach (var c in p) blocked.Add(c);
+            }
+            built = ok;
+        }
+        if (!built) Debug.LogError("LevelGenerator: could not build free-layout level " + level);
+
+        var data = new LevelData { level = level, size = n, freeLayout = true, crossing = false, ballCells = starts, goalCells = goals, goalOpen = gopen };
+        data.ballCols = new int[pairs]; data.goalCols = new int[pairs];
+        for (int i = 0; i < pairs; i++) { data.ballCols[i] = starts[i].x; data.goalCols[i] = goals[i].x; }
+
+        var order = new List<Vector2Int>();
+        for (int i = 0; i < paths.Count; i++)
+        {
+            var path = paths[i];
+            for (int k = 0; k < path.Count; k++)
+            {
+                var p = path[k];
+                var prev = k > 0 ? path[k - 1] : starts[i];
+                var next = k < path.Count - 1 ? path[k + 1] : goals[i];
+                Sides inSide = SideUtil.FromDelta(prev.x - p.x, prev.y - p.y);
+                Sides outSide = SideUtil.FromDelta(next.x - p.x, next.y - p.y);
+                Sides open = inSide | outSide;
+                bool lift = outSide == N || inSide == S;                  // the ball moves upward here: powered pipe
+                bool oneWay = !lift && SideUtil.IsStraight(open) && rng.NextDouble() < LevelCurve.OneWayChance(level);
+                data.solutionPieces.Add((p, new PieceData { open = open, lift = lift, oneWay = (lift || oneWay) ? outSide : Sides.None }));
+                order.Add(p);
+            }
         }
 
-        for (int i = tray.Count - 1; i > 0; i--)     // Fisher-Yates shuffle
+        // Pre-placed pieces start in RANDOM cells (never their own cell, a tile or a rock); the rest go in the tray.
+        int preCount = Mathf.RoundToInt(order.Count * LevelCurve.PrefillFraction(n));
+        var idx = new List<int>();
+        for (int i = 0; i < order.Count; i++) idx.Add(i);
+        Shuffle(idx, rng);
+        var pre = new HashSet<int>(idx.GetRange(0, preCount));
+        var prePieces = new List<(Vector2Int home, PieceData piece)>();
+        for (int i = 0; i < order.Count; i++)
+        {
+            if (pre.Contains(i)) prePieces.Add(data.solutionPieces[i]);
+            else data.tray.Add(data.solutionPieces[i].data);
+        }
+        var rockSet = new HashSet<Vector2Int>(rocks);
+        var tileSet = new HashSet<Vector2Int>();
+        for (int i = 0; i < pairs; i++) { tileSet.Add(starts[i]); tileSet.Add(goals[i]); }
+        var freeCells = new List<Vector2Int>();
+        for (int r = 0; r < n; r++)
+            for (int c = 0; c < n; c++)
+            {
+                var cell = new Vector2Int(c, r);
+                if (!tileSet.Contains(cell) && !rockSet.Contains(cell)) freeCells.Add(cell);
+            }
+        Shuffle(freeCells, rng);
+        foreach (var pp in prePieces)
+        {
+            int pick = freeCells.FindIndex(cell => cell != pp.home);
+            data.prefilled.Add((freeCells[pick], pp.piece));
+            freeCells.RemoveAt(pick);
+        }
+        Shuffle(data.tray, rng);
+
+        data.rocks = rocks;
+        data.parMoves = order.Count;
+        data.starMoves = data.parMoves + LevelCurve.MoveSlack(level);
+        data.starWaits = 0;
+        return data;
+    }
+
+    static bool InBoard(int n, Vector2Int c) => c.x >= 0 && c.y >= 0 && c.x < n && c.y < n;
+
+    // Random self-avoiding walk from 'from' to 'to' (both included), biased toward the target. Null if none found.
+    static List<Vector2Int> RandomPath(int n, Vector2Int from, Vector2Int to, HashSet<Vector2Int> blocked, LevelRng rng, int maxLen)
+    {
+        if (blocked.Contains(from) || blocked.Contains(to)) return null;
+        var path = new List<Vector2Int> { from };
+        var onPath = new HashSet<Vector2Int> { from };
+        int budget = 3000;
+        var steps = new[] { new Vector2Int(0, -1), new Vector2Int(1, 0), new Vector2Int(0, 1), new Vector2Int(-1, 0) };
+        bool Walk(Vector2Int cur)
+        {
+            if (cur == to) return true;
+            if (path.Count >= maxLen || --budget <= 0) return false;
+            var opts = new List<(Vector2Int c, double score)>();
+            foreach (var d in steps)
+            {
+                var c = cur + d;
+                if (!InBoard(n, c) || blocked.Contains(c) || onPath.Contains(c)) continue;
+                opts.Add((c, Mathf.Abs(c.x - to.x) + Mathf.Abs(c.y - to.y) + rng.NextDouble() * 3.0));
+            }
+            opts.Sort((x, y) => x.score.CompareTo(y.score));
+            foreach (var o in opts)
+            {
+                path.Add(o.c); onPath.Add(o.c);
+                if (Walk(o.c)) return true;
+                path.RemoveAt(path.Count - 1); onPath.Remove(o.c);
+            }
+            return false;
+        }
+        return Walk(from) ? path : null;
+    }
+
+    // One ball per pair. Two balls: ball0 is left of ball1; the goals keep that order, or swap it for crossing levels.
+    static void PickColumns(int n, int pairs, bool crossing, LevelRng rng, int[] a, int[] b)
+    {
+        if (pairs == 1)
+        {
+            a[0] = rng.Next(n);
+            do { b[0] = rng.Next(n); } while (b[0] == a[0]);      // never the same column: no straight drop
+            return;
+        }
+        while (true)
+        {
+            int x = rng.Next(n), y = rng.Next(n), u = rng.Next(n), v = rng.Next(n);
+            if (x == y || u == v) continue;
+            int a0 = Mathf.Min(x, y), a1 = Mathf.Max(x, y);
+            int g0 = Mathf.Min(u, v), g1 = Mathf.Max(u, v);
+            int b0 = crossing ? g1 : g0, b1 = crossing ? g0 : g1;
+            if (a0 == b0 || a1 == b1) continue;                    // each ball's own goal is in a different column
+            a[0] = a0; a[1] = a1; b[0] = b0; b[1] = b1;
+            return;
+        }
+    }
+
+    // Rocks sit near the straight line between each ball and its goal, so the paths have to detour around them.
+    static List<Vector2Int> PickRocks(int n, int[] a, int[] b, int count, LevelRng rng, List<Vector2Int> keepFree)
+    {
+        var result = new List<Vector2Int>();
+        if (count <= 0) return result;
+
+        var scored = new List<(Vector2Int cell, float score)>();
+        for (int r = 1; r < n - 1; r++)
+            for (int c = 0; c < n; c++)
+            {
+                bool keep = false;                                  // cells right under a ball / above a goal stay free
+                for (int i = 0; i < a.Length; i++)
+                    if ((c == a[i] && r == 1) || (c == b[i] && r == n - 2)) keep = true;
+                if (keep || keepFree.Contains(new Vector2Int(c, r))) continue;
+                float best = 99f;
+                for (int i = 0; i < a.Length; i++)
+                {
+                    float lineCol = a[i] + (b[i] - a[i]) * (r / (float)(n - 1));
+                    best = Mathf.Min(best, Mathf.Abs(c - lineCol));
+                }
+                scored.Add((new Vector2Int(c, r), best + (float)rng.NextDouble() * 0.9f));
+            }
+        scored.Sort((p, q) => p.score.CompareTo(q.score));
+
+        int pool = Mathf.Min(scored.Count, count + 4);
+        var idx = new List<int>();
+        for (int i = 0; i < pool; i++) idx.Add(i);
+        Shuffle(idx, rng);
+        for (int i = 0; i < Mathf.Min(count, pool); i++) result.Add(scored[idx[i]].cell);
+        return result;
+    }
+
+    static bool TryBuildAll(int n, int[] a, int[] b, List<Vector2Int> rocks, bool crossing, LevelRng rng, List<List<Vector2Int>> paths,
+                            int gapRow, HashSet<Vector2Int> gapCells, HashSet<Vector2Int> boosterCells)
+    {
+        paths.Clear();
+        var blocked = new HashSet<Vector2Int>(rocks);
+        for (int i = 0; i < a.Length; i++)
+        {
+            var p = new List<Vector2Int>();
+            if (!TryBuildPath(n, a[i], b[i], 1, n - 2, blocked, rng, p, i == 0 ? gapRow : -1, gapCells, boosterCells)) return false;
+            paths.Add(p);
+            if (!crossing) foreach (var c in p) blocked.Add(c);     // separate paths: the first one is an obstacle for the second
+        }
+        return !crossing || ValidCrossing(paths[0], paths[1], gapCells, boosterCells);
+    }
+
+    // Crossing levels: the two paths must share exactly one cell, one passing straight down and the other straight across.
+    static bool ValidCrossing(List<Vector2Int> p0, List<Vector2Int> p1, HashSet<Vector2Int> gapCells, HashSet<Vector2Int> boosterCells)
+    {
+        var set0 = new HashSet<Vector2Int>(p0);
+        bool found = false;
+        Vector2Int hit = Vector2Int.zero;
+        foreach (var c in p1)
+            if (set0.Contains(c))
+            {
+                if (found) return false;
+                found = true; hit = c;
+            }
+        if (!found || gapCells.Contains(hit) || boosterCells.Contains(hit)) return false;
+        int o0 = Orientation(p0, hit), o1 = Orientation(p1, hit);
+        return (o0 == 1 && o1 == 2) || (o0 == 2 && o1 == 1);
+    }
+
+    // 1 = passes straight down, 2 = passes straight across, 0 = bends
+    static int Orientation(List<Vector2Int> path, Vector2Int cell)
+    {
+        int i = path.IndexOf(cell);
+        Vector2Int prev = i > 0 ? path[i - 1] : new Vector2Int(cell.x, cell.y - 1);
+        Vector2Int next = i < path.Count - 1 ? path[i + 1] : new Vector2Int(cell.x, cell.y + 1);
+        if (prev.x == cell.x && next.x == cell.x) return 1;
+        if (prev.y == cell.y && next.y == cell.y) return 2;
+        return 0;
+    }
+
+    // Random walk down rows rowFrom..rowTo that avoids blocked cells and ends above column 'end'.
+    // On gapRow the run is exactly 3 cells across: entry corner, booster, gap (pit), landing pipe.
+    static bool TryBuildPath(int n, int start, int end, int rowFrom, int rowTo, HashSet<Vector2Int> blocked, LevelRng rng, List<Vector2Int> path,
+                             int gapRow, HashSet<Vector2Int> gapCells, HashSet<Vector2Int> boosterCells)
+    {
+        path.Clear();
+        int ec = start;
+        for (int r = rowFrom; r <= rowTo; r++)
+        {
+            var options = new List<int>();
+            if (r == gapRow)
+            {
+                foreach (int sgn in new[] { -1, 1 })
+                {
+                    int xc = ec + 3 * sgn;
+                    if (xc < 0 || xc >= n) continue;
+                    if (r == rowTo ? xc != end : Mathf.Abs(xc - end) > 2 * (rowTo - r)) continue;
+                    if (Clear(blocked, ec, xc, r)) options.Add(xc);
+                }
+            }
+            else
+            {
+                for (int xc = 0; xc < n; xc++)
+                {
+                    if (r == rowTo) { if (xc != end) continue; }                // last row must end above the target
+                    else
+                    {
+                        if (Mathf.Abs(xc - ec) > 2) continue;                    // short horizontal runs keep the ball's speed
+                        if (Mathf.Abs(xc - end) > 2 * (rowTo - r)) continue;     // must still be able to reach the target column
+                    }
+                    if (Clear(blocked, ec, xc, r)) options.Add(xc);
+                }
+            }
+            if (options.Count == 0) return false;
+
+            int x = options[rng.Next(options.Count)];
+            int s = ec <= x ? 1 : -1;
+            for (int c = ec; ; c += s)
+            {
+                path.Add(new Vector2Int(c, r));
+                if (c == x) break;
+            }
+            if (r == gapRow)
+            {
+                boosterCells.Add(new Vector2Int(ec + s, r));
+                gapCells.Add(new Vector2Int(ec + 2 * s, r));
+            }
+            ec = x;
+        }
+        return true;
+    }
+
+    static bool Clear(HashSet<Vector2Int> blocked, int from, int to, int r)
+    {
+        int step = from <= to ? 1 : -1;
+        for (int c = from; ; c += step)
+        {
+            if (blocked.Contains(new Vector2Int(c, r))) return false;
+            if (c == to) return true;
+        }
+    }
+
+    // Plates & gates: a vertical stretch of the main path becomes a gate, and the grey weight ball gets
+    // its own path from the top row down into a plate (a cup) somewhere else on the board.
+    static bool TryBuildWeight(int n, int w, List<Vector2Int> rocks, List<List<Vector2Int>> paths, HashSet<Vector2Int> gapCells,
+                               HashSet<Vector2Int> boosterCells, LevelRng rng, out Vector2Int gate, out Vector2Int plate, List<Vector2Int> weightPath)
+    {
+        gate = plate = new Vector2Int(-1, -1);
+        var p0 = paths[0];
+        var shared = new HashSet<Vector2Int>();
+        for (int i = 1; i < paths.Count; i++) foreach (var c in paths[i]) shared.Add(c);
+        var gateOptions = new List<Vector2Int>();
+        for (int k = 0; k < p0.Count; k++)
+        {
+            var cell = p0[k];
+            if (shared.Contains(cell) || gapCells.Contains(cell) || boosterCells.Contains(cell)) continue;
+            Vector2Int prev = k > 0 ? p0[k - 1] : new Vector2Int(cell.x, cell.y - 1);
+            Vector2Int next = k < p0.Count - 1 ? p0[k + 1] : new Vector2Int(cell.x, cell.y + 1);
+            if (prev.x == cell.x && next.x == cell.x) gateOptions.Add(cell);
+        }
+        if (gateOptions.Count == 0) return false;
+        gate = gateOptions[rng.Next(gateOptions.Count)];
+
+        var blocked = new HashSet<Vector2Int>(rocks);
+        foreach (var path in paths) foreach (var c in path) blocked.Add(c);
+        foreach (var c in gapCells) blocked.Add(c);
+        if (blocked.Contains(new Vector2Int(w, 1))) return false;
+        for (int tries = 0; tries < 30; tries++)
+        {
+            int row = 2 + rng.Next(n - 3);                        // plate sits in a middle row with at least one row of pipe above it
+            int col = rng.Next(n);
+            var cand = new Vector2Int(col, row);
+            if (blocked.Contains(cand)) continue;
+            if (TryBuildPath(n, w, col, 1, row - 1, blocked, rng, weightPath, -1, null, null)) { plate = cand; return true; }
+        }
+        return false;
+    }
+
+    // Short on pipe: remove pieces from the tray that can be rebuilt from identical pieces the ball has already passed.
+    // A donor must be at least two cells earlier on the same path, so it is free while the ball waits at the missing pipe.
+    static List<(Vector2Int from, Vector2Int to)> PickRecycles(List<List<Vector2Int>> paths, HashSet<Vector2Int> gapCells, HashSet<Vector2Int> boosterCells,
+                                                               Vector2Int gateCell, int count, LevelRng rng)
+    {
+        var useCount = new Dictionary<Vector2Int, int>();
+        foreach (var path in paths) foreach (var c in path) useCount[c] = useCount.TryGetValue(c, out var u) ? u + 1 : 1;
+        bool Special(Vector2Int c) => gapCells.Contains(c) || boosterCells.Contains(c) || c == gateCell || useCount[c] > 1;
+
+        var cand = new List<(Vector2Int from, Vector2Int to)>();
+        foreach (var path in paths)
+        {
+            for (int j = 2; j < path.Count; j++)
+            {
+                if (Special(path[j]) || Special(path[j - 1]) || gapCells.Contains(path[j - 2])) continue;
+                var mj = Mask(path, j);
+                for (int i = 0; i <= j - 2; i++)
+                    if (!Special(path[i]) && Mask(path, i) == mj) cand.Add((path[i], path[j]));
+            }
+        }
+        Shuffle(cand, rng);
+        var result = new List<(Vector2Int, Vector2Int)>();
+        var used = new HashSet<Vector2Int>();
+        foreach (var c in cand)
+        {
+            if (used.Contains(c.from) || used.Contains(c.to)) continue;
+            result.Add(c); used.Add(c.from); used.Add(c.to);
+            if (result.Count == count) return result;
+        }
+        return null;
+    }
+
+    static Sides Mask(List<Vector2Int> path, int i)
+    {
+        Vector2Int p = path[i];
+        Vector2Int prev = i > 0 ? path[i - 1] : new Vector2Int(p.x, p.y - 1);
+        Vector2Int next = i < path.Count - 1 ? path[i + 1] : new Vector2Int(p.x, p.y + 1);
+        return SideUtil.FromDelta(prev.x - p.x, prev.y - p.y) | SideUtil.FromDelta(next.x - p.x, next.y - p.y);
+    }
+
+    static void Shuffle<T>(List<T> list, LevelRng rng)
+    {
+        for (int i = list.Count - 1; i > 0; i--)
         {
             int j = rng.Next(i + 1);
-            (tray[i], tray[j]) = (tray[j], tray[i]);
+            T tmp = list[i]; list[i] = list[j]; list[j] = tmp;
         }
+    }
 
-        return new LevelData { size = n, ballCol = a, goalCol = b, tray = tray };
+    // One row per level, for looking at the whole curve in a spreadsheet.
+    public static string CurveCsv()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("level,board,balls,paths_cross,mechanics,solution_pieces,pre_placed,spares,tray_at_start,short_by,rocks,gaps,gates,one_way_pieces,move_star_limit,wait_star_limit");
+        for (int level = 1; level <= LevelCurve.LevelCount; level++)
+        {
+            var d = Generate(level);
+            int oneWays = 0;
+            foreach (var sp in d.solutionPieces) if (sp.data.oneWay != Sides.None && !sp.data.booster && !sp.data.lift) oneWays++;
+            int spares = d.tray.Count + d.prefilled.Count + d.shortBy - d.solutionPieces.Count;
+            sb.AppendLine($"{level},{d.size}x{d.size},{d.Pairs},{(d.crossing ? "yes" : "no")},{LevelCurve.Mechanics(level)},{d.solutionPieces.Count},{d.prefilled.Count},{spares},{d.tray.Count},{d.shortBy},{d.rocks.Count},{d.gaps.Count},{d.gates.Count},{oneWays},{d.starMoves},{d.starWaits}");
+        }
+        return sb.ToString();
     }
 }

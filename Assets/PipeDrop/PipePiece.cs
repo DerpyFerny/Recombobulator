@@ -4,6 +4,7 @@ using UnityEngine;
 // Put this on a piece PREFAB. The prefab is drawn in its base orientation (see PieceShapes.BaseOpen);
 // GameManager rotates the root in 90-degree steps to get the other orientations.
 // A cell is 1x1 Unity unit. The hollow channel is 2*R wide and the ball radius is 0.1.
+// One-way and booster behaviour is applied by GameManager each physics step (not by trigger callbacks).
 public class PipePiece : MonoBehaviour
 {
     public const float R = 0.18f;
@@ -25,6 +26,12 @@ public class PipePiece : MonoBehaviour
     struct SpriteInfo { public SpriteRenderer sr; public int order; public Color col; }
     readonly List<SpriteInfo> sprites = new List<SpriteInfo>();
     Collider2D[] cols;
+    readonly List<SpriteRenderer> tintList = new List<SpriteRenderer>();   // ball ring / goal marker
+    Collider2D gateBarrier;
+    bool art;                                  // drawn with the Figma tile sprites from the UISkin
+    SpriteRenderer artRenderer;
+    SpriteRenderer gateBar, platePad;
+    bool gateOpen, platePressed;
     Sides BaseOpen => PieceShapes.BaseOpen(shape);
 
     static Sprite square, circle, triangle;
@@ -37,30 +44,185 @@ public class PipePiece : MonoBehaviour
     public void Init(PieceData data)
     {
         Data = data;
-        if (useDefaultVisual) BuildDefaultVisual();
+        var skin = UISkin.Current;
+        art = skin != null && skin.HasTileArt;
+        if (art) BuildArt(skin);
+        else if (useDefaultVisual) BuildDefaultVisual();
         if (generateColliders) BuildColliders();
-        if (Data.oneWay != Sides.None) AddOneWayTrigger();
+        BuildMechanics();                         // gate bar, plate pad, booster chevrons (always drawn: they show game state)
         SetupArrow();
 
         foreach (var sr in GetComponentsInChildren<SpriteRenderer>(true))
             sprites.Add(new SpriteInfo { sr = sr, order = sr.sortingOrder, col = sr.color });
         cols = GetComponentsInChildren<Collider2D>(true);
+        if (Data.isBall || Data.isGoal) SetTint(PairColors.Get(Data.colorIndex));
+        if (Data.isGate) SetGateOpen(false, true);
+        if (Data.isPlate) SetPlatePressed(false, true);
+    }
+
+    // Colours the ball ring / goal marker so each ball can be matched to its goal.
+    public void SetTint(Color c)
+    {
+        for (int i = 0; i < sprites.Count; i++)
+        {
+            var info = sprites[i];
+            if (!tintList.Contains(info.sr)) continue;
+            info.col = c; sprites[i] = info; info.sr.color = c;
+        }
     }
 
     // ---- state helpers used by GameManager ----
-    public void SetPhysical(bool on) { foreach (var c in cols) c.enabled = on; }
+    public void SetPhysical(bool on)
+    {
+        foreach (var c in cols) c.enabled = on;
+        if (on && gateBarrier != null) gateBarrier.enabled = !gateOpen;
+    }
     public void SetScale(float s) => transform.localScale = Vector3.one * s;
     public void SetSorting(int baseOrder) { foreach (var i in sprites) i.sr.sortingOrder = i.order + baseOrder; }
     public void SetAlpha(float a) { foreach (var i in sprites) i.sr.color = new Color(i.col.r, i.col.g, i.col.b, i.col.a * a); }
 
+    // Gate: the bar blocks the channel until a ball sits on the plate.
+    public void SetGateOpen(bool open, bool force = false)
+    {
+        if (gateBarrier == null || (open == gateOpen && !force)) return;
+        gateOpen = open;
+        gateBarrier.enabled = !open;
+        if (art && artRenderer != null) artRenderer.sprite = open ? UISkin.Current.gateOpen : UISkin.Current.gate;
+        if (gateBar != null) gateBar.color = new Color(PairColors.Link.r, PairColors.Link.g, PairColors.Link.b, open ? 0.18f : 1f);
+    }
+    public bool GateOpen => gateOpen;
+
+    public void SetPlatePressed(bool pressed, bool force = false)
+    {
+        if (art && Data.isPlate)
+        {
+            if (pressed == platePressed && !force) return;
+            platePressed = pressed;
+            if (artRenderer != null) artRenderer.sprite = pressed ? UISkin.Current.plateHeld : UISkin.Current.plate;
+            return;
+        }
+        if (platePad == null || (pressed == platePressed && !force)) return;
+        platePressed = pressed;
+        var c = PairColors.Link;
+        platePad.color = pressed ? new Color(c.r * 0.75f, c.g * 0.75f, c.b * 0.75f) : c;
+        platePad.transform.localPosition = new Vector3(0f, pressed ? -0.24f : -0.2f, 0f);
+    }
+
     void SetupArrow()
     {
         if (oneWayArrow == null) return;
-        bool on = Data.oneWay != Sides.None;
+        bool on = Data.oneWay != Sides.None && !Data.booster && !Data.lift;   // boosters and lifts show chevrons instead
         oneWayArrow.SetActive(on);
         if (!on) return;
         Vector2 d = SideUtil.World(Data.oneWay);   // world direction, independent of the piece rotation
         oneWayArrow.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg - 90f);
+    }
+
+    // Figma tile sprite for this piece. Sprites are drawn in the prefab's base orientation and rotate with the piece;
+    // arrow-like pieces (one-way, booster, straight lift) are turned to their flow direction instead.
+    void BuildArt(UISkin skin)
+    {
+        bool straight = SideUtil.IsStraight(Data.open);
+        Vector2 d = SideUtil.World(Data.oneWay);
+        float flowAngle = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+        float? worldAngle = null;
+        Sprite s;
+        if (Data.isBall) s = skin.BallTile(Data.colorIndex);
+        else if (Data.isGoal) s = skin.Goal(Data.colorIndex);
+        else if (Data.isPlate) s = skin.plate;
+        else if (Data.isGate) s = skin.gate;
+        else if (Data.lift && straight) { s = skin.lift; worldAngle = flowAngle - 90f; }          // art flows up
+        else if (Data.lift) s = LiftCornerSprite(skin);
+        else if (Data.booster) { s = skin.booster; worldAngle = flowAngle + 90f; }                // art points down
+        else if (Data.oneWay != Sides.None && straight) { s = skin.oneWay; worldAngle = flowAngle + 90f; }
+        else s = shape == PieceShape.Corner ? skin.corner : shape == PieceShape.Tee ? skin.tee : shape == PieceShape.Cross ? skin.cross : skin.straight;
+        artRenderer = Add(s, Vector2.zero, GameManager.TileArtScale, Color.white, 1);
+        artRenderer.name = "art";
+        if (worldAngle.HasValue) artRenderer.transform.rotation = Quaternion.Euler(0, 0, worldAngle.Value);
+    }
+
+    // Lift corners: the base art opens up + right. R→U carries the ball from the right side up, U→R the other way.
+    Sprite LiftCornerSprite(UISkin skin)
+    {
+        int k = Mathf.RoundToInt(-transform.eulerAngles.z / 90f);
+        k = ((k % 4) + 4) % 4;                                      // clockwise quarter turns applied to the prefab
+        Sides outBase = SideUtil.Rotate(Data.oneWay, 4 - k);       // flow exit in the art's own orientation
+        return outBase == Sides.N ? skin.liftCornerRU : skin.liftCornerUR;
+    }
+
+
+    // ---- mechanics visuals and colliders ----
+    void BuildMechanics()
+    {
+        EnsureSprites();
+        if (Data.isGate)
+        {
+            var gate = new GameObject("gate");
+            gate.transform.SetParent(transform, false);
+            var box = gate.AddComponent<BoxCollider2D>();
+            box.size = new Vector2(2 * R + 0.04f, 0.06f);
+            gateBarrier = box;
+            if (art) return;                              // the Figma gate sprite shows the bar (swapped when it opens)
+            gateBar = Add(square, Vector2.zero, 1f, PairColors.Link, 6);
+            gateBar.transform.SetParent(gate.transform, true);
+            gateBar.transform.localScale = new Vector3(2 * R + 0.12f, 0.09f, 1f);
+            gateBar.name = "gate-bar";
+            foreach (float x in new[] { -R - 0.06f, R + 0.06f })
+            {
+                var post = Add(circle, new Vector2(x, 0f), 0.13f, PairColors.Link, 7);
+                post.name = "gate-post";
+            }
+        }
+        if (art) return;                                  // plates, lifts and boosters are drawn in the Figma sprites
+        if (Data.isPlate)
+        {
+            platePad = Add(square, new Vector2(0f, -0.2f), 1f, PairColors.Link, 3);
+            platePad.transform.localScale = new Vector3(2 * R + 0.06f, 0.07f, 1f);
+            platePad.name = "plate-pad";
+        }
+        if (Data.lift)
+        {
+            // purple chevrons along the flow, in world space (independent of the piece rotation)
+            var root = new GameObject("lift");
+            root.transform.SetParent(transform, false);
+            root.transform.rotation = Quaternion.identity;
+            Vector2 o = SideUtil.World(Data.oneWay);
+            var marks = new List<(Vector2 pos, Vector2 dir)>();
+            if (SideUtil.IsStraight(Data.open)) { marks.Add((-o * 0.13f, o)); marks.Add((o * 0.13f, o)); }
+            else
+            {
+                Vector2 i = SideUtil.World(Data.open & ~Data.oneWay);
+                Vector2 c = (i + o) * 0.5f;                                   // arc centre (a corner of the cell)
+                foreach (float f in new[] { 0.3f, 0.7f })
+                {
+                    float a = f * Mathf.PI * 0.5f;
+                    marks.Add((c - (o * Mathf.Cos(a) + i * Mathf.Sin(a)) * 0.5f, (o * Mathf.Sin(a) - i * Mathf.Cos(a)).normalized));
+                }
+            }
+            foreach (var m in marks)
+            {
+                var sr = Add(triangle, Vector2.zero, 0.22f, PairColors.Lift, 4);
+                sr.transform.SetParent(root.transform, false);
+                sr.transform.localPosition = m.pos;
+                sr.transform.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(m.dir.y, m.dir.x) * Mathf.Rad2Deg - 90f);
+                sr.name = "lift-chevron";
+            }
+        }
+        if (Data.booster)
+        {
+            // two chevrons pointing in the launch direction (world space, independent of the piece rotation)
+            var root = new GameObject("booster");
+            root.transform.SetParent(transform, false);
+            Vector2 d = SideUtil.World(Data.oneWay);
+            root.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg - 90f);
+            foreach (float off in new[] { -0.1f, 0.1f })
+            {
+                var sr = Add(triangle, Vector2.zero, 0.24f, PairColors.Booster, 4);
+                sr.transform.SetParent(root.transform, false);
+                sr.transform.localPosition = new Vector3(0f, off, 0f);
+                sr.name = "chevron";
+            }
+        }
     }
 
     // ---- skeleton (centre line of the channel), local space, y up ----
@@ -108,10 +270,10 @@ public class PipePiece : MonoBehaviour
         foreach (var line in Skeleton())
             foreach (var p in line) Add(circle, p, 2 * R, PipeColor, 1);
 
-        if (shape == PieceShape.Goal) Add(circle, Vector2.zero, 0.4f, GoalColor, 2);
+        if (shape == PieceShape.Goal && !Data.isPlate) tintList.Add(Add(circle, Vector2.zero, 0.4f, GoalColor, 2));
         if (shape == PieceShape.Ball)
         {
-            Add(circle, Vector2.zero, 0.42f, AccentColor, 2);
+            tintList.Add(Add(circle, Vector2.zero, 0.42f, AccentColor, 2));
             Add(circle, Vector2.zero, 0.3f, PipeColor, 3);
         }
         if (oneWayArrow == null)                                   // build a placeholder arrow
@@ -158,23 +320,6 @@ public class PipePiece : MonoBehaviour
     }
 
     void Edge(Vector2[] pts) { gameObject.AddComponent<EdgeCollider2D>().points = pts; }
-
-    void AddOneWayTrigger()
-    {
-        var t = gameObject.AddComponent<BoxCollider2D>();
-        t.isTrigger = true; t.size = Vector2.one;
-    }
-
-    // One-way: cancel ball travel against the arrow (bounce it back).
-    void OnTriggerStay2D(Collider2D other)
-    {
-        if (Data == null || Data.oneWay == Sides.None || other.attachedRigidbody == null) return;
-        Vector2 dir = SideUtil.World(Data.oneWay);
-        var rb = other.attachedRigidbody;
-        Vector2 v = BallController.GetVelocity(rb);
-        float dot = Vector2.Dot(v, dir);
-        if (dot < 0) BallController.SetVelocity(rb, v - 1.6f * dot * dir);
-    }
 
     static void EnsureSprites()
     {
