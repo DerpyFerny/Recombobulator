@@ -738,7 +738,15 @@ public class GameManager : MonoBehaviour
             p.SetAlpha(1f);
             Kill(g.gameObject);
             if (p.InBoard) p.Snap(gPos, gScale);                    // snap (M4)
-            else TrayTween(p, gPos, gScale, 0.3f, Ease.OutCubic);  // back into the tray
+            else                                                   // back into the tray
+            {
+                // LayoutTray's reflow tween has already pulled the piece back to its old board cell,
+                // so put it in its slot first: TrayTween animates toward the piece's current position.
+                Tween.Kill(p.transform, "tray");
+                p.transform.position = TraySlot(tray.IndexOf(p));
+                p.SetScale(trayScale * 0.72f);
+                TrayTween(p, gPos, gScale, 0.3f, Ease.OutCubic);
+            }
             return;
         }
         FlyBack(g, p, origin, originScale, attempted);              // reject (M4)
