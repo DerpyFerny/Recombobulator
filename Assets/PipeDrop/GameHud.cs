@@ -28,7 +28,7 @@ public class GameHud : MonoBehaviour
     RectTransform winCard, confetti;
     CanvasGroup cardGroup, actionsGroup;
     readonly List<CanvasGroup> winRows = new List<CanvasGroup>();
-    TextMeshProUGUI winLevel, winMovesValue, winWaitsValue;
+    TextMeshProUGUI winLevel, winTitle, winMovesValue, winWaitsValue;
     Image[] winStars;
     Transform winMovesMarkSlot, winWaitsMarkSlot;
     Button nextButton;
@@ -60,10 +60,10 @@ public class GameHud : MonoBehaviour
         // --- top bar ---
         var menuBtn = UIKit.IconButton(root.transform, "Menu", skin.iconMenu);
         UIKit.TopLeft(menuBtn.GetComponent<RectTransform>(), 24, 12, 192, 192);
-        menuBtn.onClick.AddListener(() => { if (game.menu != null) game.menu.ShowLevelSelect(); });
-        var resetBtn = UIKit.IconButton(root.transform, "Reset", skin.iconReset);
-        UIKit.Place(resetBtn.GetComponent<RectTransform>(), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -12), new Vector2(192, 192));
-        resetBtn.onClick.AddListener(() => game.ResetLevel());
+        menuBtn.onClick.AddListener(() => game.HudMenuButton());
+        var settingsBtn = UIKit.IconButton(root.transform, "Settings", skin.iconSettings);   // sound / music / vibration + Restart level
+        UIKit.Place(settingsBtn.GetComponent<RectTransform>(), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -12), new Vector2(192, 192));
+        settingsBtn.onClick.AddListener(() => { if (game.menu != null) game.menu.ShowSettings(true); });
 
         title = UIKit.Text(root.transform, "Level 1", skin.display, 78, Theme.Ink);
         UIKit.TopCenter(title.rectTransform, 30, 600, 110);
@@ -136,7 +136,7 @@ public class GameHud : MonoBehaviour
 
         winLevel = UIKit.Sized(UIKit.Text(cardRoot, "LEVEL 1", skin.bodyBold, 33, Theme.Muted), 792, 40);
         winLevel.characterSpacing = 4;
-        UIKit.Sized(UIKit.Text(cardRoot, "Level complete!", skin.display, 78, Theme.Ink), 792, 100);
+        winTitle = UIKit.Sized(UIKit.Text(cardRoot, "Level complete!", skin.display, 78, Theme.Ink), 792, 100);
 
         var starRow = UIKit.Rect("Stars", cardRoot);
         UIKit.Sized(starRow, 792, 270);
@@ -278,10 +278,12 @@ public class GameHud : MonoBehaviour
         Tween.Anchored(dropRt, new Vector2(0, -260), DropRest, 0.5f, Ease.OutBack, 0.45f);
     }
 
-    public void ShowWin(int level, int stars, int moves, int movesLimit, int waits, int waitsLimit, bool lastLevel)
+    // caption: small line above the title ("LEVEL 12" or the endless run); nextLabel: text on the Next button.
+    public void ShowWin(string caption, string heading, int stars, int moves, int movesLimit, int waits, int waitsLimit, string nextLabel)
     {
         var skin = UIKit.Skin;
-        winLevel.text = "LEVEL " + level;
+        winLevel.text = caption;
+        winTitle.text = heading;
         for (int i = 0; i < 3; i++) winStars[i].sprite = i < stars ? skin.starOn : skin.starOff;
         bool movesOk = moves <= movesLimit, waitsOk = waits <= waitsLimit;
         winMovesValue.text = $"{moves} / {movesLimit}";
@@ -290,7 +292,7 @@ public class GameHud : MonoBehaviour
         winWaitsValue.color = waitsOk ? Theme.Ink : Theme.Orange;
         SetMark(winMovesMarkSlot, movesOk);
         SetMark(winWaitsMarkSlot, waitsOk);
-        UIKit.LabelOf(nextButton).text = lastLevel ? "All levels" : "Next level";
+        UIKit.LabelOf(nextButton).text = nextLabel;
         win.transform.SetAsLastSibling();
         if (winShown) return;
         winShown = true;
@@ -298,6 +300,9 @@ public class GameHud : MonoBehaviour
         UIKit.SetVisible(win, true);
         AnimateWin(stars);
     }
+
+    // Changes the win screen's Next button text (e.g. "Loading..." while the next endless stage is still building).
+    public void SetNextLabel(string text) => UIKit.LabelOf(nextButton).text = text;
 
     public void HideWin()
     {
@@ -338,6 +343,12 @@ public class GameHud : MonoBehaviour
         Tween.Scale(actionsGroup.transform, Vector3.one * 0.9f, Vector3.one, 0.45f, Ease.OutBack, Lead + 2.0f);
         Tween.Bump(nextButton.transform, 1.06f, 0.5f, Lead + 2.6f);
         Tween.After(confetti, "burst", Lead + 0.95f, () => Confetti(stars >= 3 ? 36 : 22));
+        Tween.After(this, "sfx-win", Lead + 0.25f, () => PipeAudio.Play(Sfx.Win));
+        for (int i = 0; i < stars; i++)                                       // a rising ding as each earned star pops in
+        {
+            float pitch = 1f + i * 0.12f;
+            Tween.After(this, "sfx-star" + i, Lead + 0.95f + i * 0.22f, () => PipeAudio.Play(Sfx.Star, pitch));
+        }
     }
 
     void KillWinTweens()
@@ -362,13 +373,14 @@ public class GameHud : MonoBehaviour
         if (confettiPending) Confetti(winStarCount >= 3 ? 36 : 22);
     }
 
-    static readonly Color[] ConfettiColors = { Theme.Orange, Theme.Blue, Theme.Green, Theme.Gold, UIKit.Purple };
+    static Color[] ConfettiColors => new[] { Theme.Orange, Theme.Blue, Theme.Green, Theme.Gold, UIKit.Purple };
 
     void Confetti(int count)
     {
+        var colors = ConfettiColors;
         for (int i = 0; i < count; i++)
         {
-            var img = UIKit.Shape(confetti, "bit", ConfettiColors[i % ConfettiColors.Length], 6);
+            var img = UIKit.Shape(confetti, "bit", colors[i % colors.Length], 6);
             var r = img.rectTransform;
             r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
             r.sizeDelta = Random.value < 0.5f ? new Vector2(21, 36) : new Vector2(27, 27);

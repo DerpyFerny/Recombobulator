@@ -24,50 +24,60 @@ public class UISkin : ScriptableObject
 
     [Header("Balls, stars and icons")]
     public Sprite ballOrange, ballBlue, ballGrey, starOn, starOff;
-    public Sprite iconBack, iconMenu, iconReset, iconSettings, iconMoves, iconWaits, iconLock;
+    public Sprite iconBack, iconMenu, iconReset, iconSettings, iconMoves, iconWaits, iconLock, iconShop;
+
+    [Header("White glyphs (Art/Glyphs.png), tinted in code: settings toggles")]
+    public Sprite glyphSound, glyphMusic, glyphVibration;
 
     public bool HasTileArt => straight != null && corner != null;
 
-    static UISkin current;
-    static bool looked;
-    public static UISkin Current
+    // One skin per shop theme: Resources/PipeDropSkin (Classic) and Resources/PipeDropSkin_<themeId>.
+    static readonly System.Collections.Generic.Dictionary<string, UISkin> cache = new System.Collections.Generic.Dictionary<string, UISkin>();
+
+    public static string ResourceName(string themeId) => themeId == ThemeShop.DefaultId ? "PipeDropSkin" : "PipeDropSkin_" + themeId;
+
+    // The skin of a theme (falls back to Classic if that theme's sheet hasn't been imported).
+    public static UISkin For(string themeId)
     {
-        get
-        {
-            if (!looked) { current = Resources.Load<UISkin>("PipeDropSkin"); looked = true; }
-            return current;
-        }
+        if (cache.TryGetValue(themeId, out var s) && s != null) return s;
+        s = Resources.Load<UISkin>(ResourceName(themeId));
+        if (s == null || !s.HasTileArt) s = Resources.Load<UISkin>("PipeDropSkin");
+        cache[themeId] = s;
+        return s;
     }
+
+    // The skin of the theme on screen (equipped, or the one being previewed).
+    public static UISkin Current => For(ThemeShop.Current.id);
 
     public Sprite BallTile(int colorIndex) => colorIndex == 1 ? ballTileBlue : colorIndex == 2 ? ballTileGrey : ballTileOrange;
     public Sprite Goal(int colorIndex) => colorIndex == 1 ? goalBlue : goalOrange;
     public Sprite Ball(int colorIndex) => colorIndex == 1 ? ballBlue : colorIndex == 2 ? ballGrey : ballOrange;
 }
 
-// Colour tokens from the Figma "Pipe Drop" variable collection.
+// Colour tokens from the Figma "Pipe Drop" variable collection, in the theme on screen (see ThemeShop).
 public static class Theme
 {
-    static Color H(string hex) { ColorUtility.TryParseHtmlString(hex, out var c); return c; }
+    static ThemePalette P => ThemeShop.Current.palette;
 
-    public static readonly Color Canvas = H("#F6EFE3");
-    public static readonly Color Board = H("#E9DDC8");
-    public static readonly Color Slot = H("#DCCDB4");
-    public static readonly Color Tile = H("#FFFCF5");
-    public static readonly Color Card = H("#FFFFFF");
-    public static readonly Color Divider = H("#E2D5BF");
-    public static readonly Color EdgeTan = H("#D6C4A8");
-    public static readonly Color Ink = H("#1F2638");
-    public static readonly Color Muted = H("#8A8070");
-    public static readonly Color OnAccent = H("#FFFFFF");
-    public static readonly Color Orange = H("#FF7A1A");
-    public static readonly Color OrangeEdge = H("#C9530A");
-    public static readonly Color Blue = H("#2F7FEA");
-    public static readonly Color Green = H("#20A86E");
-    public static readonly Color GreenEdge = H("#137A4E");
-    public static readonly Color Navy = H("#26324A");
-    public static readonly Color NavyEdge = H("#141C2C");
-    public static readonly Color Gold = H("#FFC229");
-    public static readonly Color StarOff = H("#D9CCB7");
-    public static readonly Color Red = H("#D9483B");
-    public static readonly Color Dim = new Color(0.149f, 0.196f, 0.290f, 0.6f);
+    public static Color Canvas => P.canvas;
+    public static Color Board => P.board;
+    public static Color Slot => P.slot;
+    public static Color Tile => P.tile;
+    public static Color Card => P.card;
+    public static Color Divider => P.divider;
+    public static Color EdgeTan => P.edge;
+    public static Color Ink => P.ink;
+    public static Color Muted => P.muted;
+    public static Color OnAccent => P.onAccent;
+    public static Color Orange => P.orange;
+    public static Color OrangeEdge => P.orangeEdge;
+    public static Color Blue => P.blue;
+    public static Color Green => P.green;
+    public static Color GreenEdge => P.greenEdge;
+    public static Color Navy => P.navy;
+    public static Color NavyEdge => P.navyEdge;
+    public static Color Gold => P.starGold;
+    public static Color StarOff => P.starOff;
+    public static readonly Color Red = new Color(0.851f, 0.282f, 0.231f);
+    public static Color Dim => new Color(P.navy.r, P.navy.g, P.navy.b, 0.6f);
 }

@@ -52,3 +52,7 @@ MonoBehaviour:
   iconMoves: {fileID: 8910535327241104406, guid: 3aa60b02543b3e842b86843bfe3ac4bb, type: 3}
   iconWaits: {fileID: 495144240552160821, guid: 3aa60b02543b3e842b86843bfe3ac4bb, type: 3}
   iconLock: {fileID: -6620995377336638544, guid: 3aa60b02543b3e842b86843bfe3ac4bb, type: 3}
+  iconShop: {fileID: 0, guid: 3aa60b02543b3e842b86843bfe3ac4bb, type: 3}
+  glyphSound: {fileID: -4945065166678600718, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
+  glyphMusic: {fileID: -9174647519384715671, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
+  glyphVibration: {fileID: -8548447807612799291, guid: fc64057f0033548539e40dec4a5219fb, type: 3}

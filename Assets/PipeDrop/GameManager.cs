@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 // Portrait mobile layout. Board top-left is world (0,0); cell (col,row) has its centre at (col+0.5, -(row+0.5)).
 // The tray sits below the board. Pieces can be moved at any time EXCEPT the piece a ball is inside.
-// Levels 1-50 are fixed (see LevelCurve). Levels 10/20/30/40/50 have two colour-matched balls and goals.
+// Levels 1-50 are fixed (see LevelCurve). Levels 10/20/30/44/45/50 have two colour-matched balls and goals.
 // Levels 20-35 add mechanics: short on pipe (empty cells hold the ball), plates & gates (grey weight ball), gaps (boosters).
 // Stars: 1 for reaching the goal(s), +1 for few enough moves, +1 if the ball never had to wait for a pipe
 // (short-on-pipe levels allow one wait per missing piece). Rock cells can't hold pieces.
@@ -90,6 +90,8 @@ public class GameManager : MonoBehaviour
     void Start()
     {
         if (cam == null) cam = Camera.main;
+        Time.timeScale = 1f;                        // in case the scene was reloaded while the in-game settings had paused it
+        PipeAudio.Init();                           // sound, music and vibration (synthesized in code)
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = Theme.Canvas;
         if (ball != null) ballScale = ball.transform.localScale;
@@ -110,8 +112,19 @@ public class GameManager : MonoBehaviour
     }
 
     // ---------- menu / level flow ----------
+    EndlessRun endless;        // the endless session being played, or null in the normal levels
+    EndlessRun endlessReady;   // a run whose first stage is already building in the background
+    public bool InEndless => endless != null;
+    public EndlessRun Endless => endless;
+    bool previewing;           // trying a shop theme: a fixed level that records nothing
+    public bool InPreview => previewing;
+    bool gatesHeld;            // a plate is held (gates open): used to play the gate sound once when they open
+
     public void EnterMenu()
     {
+        endless = null;                            // the endless number stays saved for next time
+        previewing = false;
+        if (stageWait != null) { StopCoroutine(stageWait); stageWait = null; }
         CancelDrag();
         ClearBoard();
         if (ball != null) ball.gameObject.SetActive(false);
@@ -121,8 +134,22 @@ public class GameManager : MonoBehaviour
     }
 
     // Starts level 1-50. The same level number always gives the same layout.
-    public void StartLevelNumber(int lvl)
+    public void StartLevelNumber(int lvl) => StartLevelNumber(lvl, false);
+
+    // Theme preview from the shop: the scene was rebuilt in the theme being tried; play a fixed level in it.
+    public void StartPreview() => StartLevelNumber(ThemeShop.PreviewLevel, true);
+
+    // The HUD's top-left button: back to the level list, or back to the shop when trying a theme.
+    public void HudMenuButton()
     {
+        if (previewing) { ThemeShop.EndPreview(); return; }
+        if (menu != null) menu.ShowLevelSelect();
+    }
+
+    void StartLevelNumber(int lvl, bool preview)
+    {
+        endless = null;
+        previewing = preview;
         level = Mathf.Clamp(lvl, 1, LevelCurve.LevelCount);
         data = LevelGenerator.Generate(level);
         introFull = true;                          // full intro (HUD + board) when a level starts; Reset only re-pops the board
@@ -132,8 +159,60 @@ public class GameManager : MonoBehaviour
 
     public void NextLevel()
     {
-        if (level < LevelCurve.LevelCount) StartLevelNumber(level + 1);
+        if (stageWait != null) return;                              // already waiting for the next endless stage
+        if (previewing) { ThemeShop.EndPreview(); return; }         // preview win: back to the shop
+        if (endless != null) { if (endless.NextReady) NextEndlessStage(); else WaitForStage(() => endless != null && endless.NextReady, NextEndlessStage); }
+        else if (level < LevelCurve.LevelCount) StartLevelNumber(level + 1);
+        else if (PipeProgress.EndlessUnlocked)                      // beating level 50 opens endless mode
+        {
+            PrepareEndless();
+            if (EndlessReadyToStart) StartEndless(); else WaitForStage(() => EndlessReadyToStart, StartEndless);
+        }
         else if (menu != null) menu.ShowLevelSelect();
+    }
+
+    // A hard endless stage can take a few seconds to build. Instead of freezing, the win screen's button reads
+    // "Loading..." until the background build is done, then the stage starts.
+    Coroutine stageWait;
+    void WaitForStage(System.Func<bool> ready, System.Action then)
+    {
+        if (hud != null) hud.SetNextLabel("Loading...");
+        stageWait = StartCoroutine(WaitRoutine(ready, then));
+    }
+    System.Collections.IEnumerator WaitRoutine(System.Func<bool> ready, System.Action then)
+    {
+        while (!ready()) yield return null;
+        stageWait = null;
+        then();
+    }
+
+    // True when the endless stage you're on has finished building and can start without a pause.
+    public bool EndlessReadyToStart => endlessReady != null && endlessReady.FirstStage == PipeProgress.EndlessLevel && endlessReady.WorldSeed == PipeProgress.EndlessSeed && endlessReady.NextReady;
+
+    // Starts building the endless stage you're on in the background (called when endless becomes reachable).
+    public void PrepareEndless()
+    {
+        int seed = PipeProgress.EndlessSeed, stage = PipeProgress.EndlessLevel;
+        if (endlessReady == null || endlessReady.FirstStage != stage || endlessReady.WorldSeed != seed) endlessReady = new EndlessRun(seed, stage);
+    }
+
+    // Endless mode continues from the saved endless number. Each player has their own saved endless seed, so a stage
+    // is the same layout every time the game is reopened, and a progress reset rolls a new seed (new layouts).
+    public void StartEndless()
+    {
+        PrepareEndless();
+        endless = endlessReady;
+        endlessReady = null;
+        NextEndlessStage();
+    }
+
+    void NextEndlessStage()
+    {
+        data = endless.NextStage();
+        level = endless.RuleLevel;                 // the rule set this stage uses (40-50)
+        introFull = true;
+        Build();
+        introFull = false;
     }
 
     // ---------- UI button hooks ----------
@@ -143,6 +222,8 @@ public class GameManager : MonoBehaviour
         if (state == State.Menu || state == State.Win) return;
         RestoreBallVisuals();
         for (int i = 0; i < ballCount; i++) balls[i].Drop();
+        PipeAudio.Play(Sfx.Drop);
+        gatesHeld = false;
         foreach (var g in gatePieces) g.SetGateOpen(false);
         foreach (var p in platePieces.Values) p.SetPlatePressed(false);
         hasDropped = true;
@@ -156,7 +237,11 @@ public class GameManager : MonoBehaviour
     }
 
     // Puts THIS level back to its starting state (same pieces, rocks and layout; counters restart).
-    public void ResetLevel() { if (data != null && state != State.Menu) Build(); }
+    public void ResetLevel()
+    {
+        if (stageWait != null) { StopCoroutine(stageWait); stageWait = null; }   // Replay pressed while the next stage was loading
+        if (data != null && state != State.Menu) Build();
+    }
     public void NewLayout() => ResetLevel();       // old button hookup still points here
 
     // ---------- level setup ----------
@@ -554,6 +639,7 @@ public class GameManager : MonoBehaviour
                 float lift = (0.08f + 0.5f * b.gravity * t * t) / t;            // lands centred in the next pipe
                 b.Velocity = dir * boostSpeed + Vector2.up * lift;
                 b.lastBoost = p; b.boostTime = simTime;
+                PipeAudio.Play(Sfx.Boost);
             }
         }
 
@@ -607,6 +693,8 @@ public class GameManager : MonoBehaviour
             kv.Value.SetPlatePressed(pressed);
             held |= pressed;
         }
+        if (held && !gatesHeld && gatePieces.Count > 0) { PipeAudio.Play(Sfx.Gate); PipeAudio.Vibrate(15); }
+        gatesHeld = held;
         foreach (var g in gatePieces) g.SetGateOpen(held);
     }
 
@@ -702,6 +790,7 @@ public class GameManager : MonoBehaviour
         ghost.SetSorting(50);
         ghost.transform.position = w + Lift;
         pick.SetAlpha(0.35f);
+        PipeAudio.Play(Sfx.Pickup);
 
         // pickup (M4): the ghost grows to 1.12 with a soft shadow and tilts while it moves
         lastPointer = w + Lift;
@@ -736,6 +825,8 @@ public class GameManager : MonoBehaviour
         if (TryDrop(p, w))
         {
             p.SetAlpha(1f);
+            if (p.InBoard) { PipeAudio.Play(Sfx.Place); PipeAudio.Vibrate(12); }
+            else PipeAudio.Play(Sfx.Pickup, 0.8f);
             Kill(g.gameObject);
             if (p.InBoard) p.Snap(gPos, gScale);                    // snap (M4)
             else                                                   // back into the tray
@@ -812,12 +903,21 @@ public class GameManager : MonoBehaviour
 
         for (int i = 0; i < data.Pairs; i++) if (!balls[i].HasArrived) return;
         state = State.Win;
-        PipeProgress.Record(level, StarCount());
+        PipeAudio.Vibrate(40);                                       // the win jingle plays with the win screen
+        if (previewing) { }                                          // trying a theme records nothing
+        else if (endless != null) endless.RecordWin(StarCount());   // first clear of a stage adds its stars to the shop balance
+        else
+        {
+            PipeProgress.Record(level, StarCount());                // stars beyond your best add to the shop balance
+            if (level >= LevelCurve.LevelCount) PrepareEndless();   // so the first endless stage is ready behind the win screen
+        }
         Refresh();
     }
 
     void FailAttempt(string message)
     {
+        PipeAudio.Play(Sfx.Fail);
+        PipeAudio.Vibrate(30);
         for (int i = 0; i < ballCount; i++) balls[i].ResetToSpawn();
         RestoreBallVisuals();
         foreach (var g in gatePieces) g.SetGateOpen(false);
@@ -875,8 +975,14 @@ public class GameManager : MonoBehaviour
         {
             hud.SetVisible(inLevel);
             hud.SetDrop(hasDropped ? "Drop again" : "Drop ball", inLevel && state != State.Win);
-            if (state == State.Win && data != null)
-                hud.ShowWin(level, StarCount(), moves, data.starMoves, waits, data.starWaits, level >= LevelCurve.LevelCount);
+            if (state == State.Win && data != null && previewing)
+                hud.ShowWin("PREVIEW", ThemeShop.Current.name, StarCount(), moves, data.starMoves, waits, data.starWaits, "Back to shop");
+            else if (state == State.Win && data != null && endless != null)
+                hud.ShowWin("ENDLESS " + endless.Stage, "Stage cleared!",
+                            StarCount(), moves, data.starMoves, waits, data.starWaits, "Next stage");
+            else if (state == State.Win && data != null)
+                hud.ShowWin("LEVEL " + level, "Level complete!", StarCount(), moves, data.starMoves, waits, data.starWaits,
+                            level < LevelCurve.LevelCount ? "Next level" : PipeProgress.EndlessUnlocked ? "Endless mode" : "All levels");
             else hud.HideWin();
         }
         if (inLevel) UpdateText();
@@ -897,14 +1003,16 @@ public class GameManager : MonoBehaviour
     string Intro()
     {
         var hints = new List<string>();
-        if (data.freeLayout) return data.Pairs > 1 ? "Lift pipes carry the balls up. Starts and goals can be anywhere." : "Lift pipes carry the ball up. The goal can be anywhere.";
+        bool combo = data.shortOnPipe || data.HasGates || data.HasGaps;
+        if (data.freeLayout && !combo) return data.Pairs > 1 ? "Lift pipes carry the balls up. Starts and goals can be anywhere." : "Lift pipes carry the ball up. The goal can be anywhere.";
         if (data.shortOnPipe) hints.Add("Short on pipe: reuse pieces the ball has passed");
         if (data.HasGates) hints.Add("The grey ball holds the plate to open the gate");
         if (data.HasGaps) hints.Add("Boosters launch the ball over gaps");
-        if (hints.Count == 1) return hints[0] + ".";
-        if (hints.Count > 1)
+        if (hints.Count == 1 && !data.freeLayout) return hints[0] + ".";
+        if (hints.Count > 0)
         {
             var shortHints = new List<string>();                                  // combined levels: keep it to one line
+            if (data.freeLayout) shortHints.Add("Lifts carry the ball up");
             if (data.shortOnPipe) shortHints.Add("Reuse pipes");
             if (data.HasGates) shortHints.Add("Grey ball opens the gate");
             if (data.HasGaps) shortHints.Add("Boost over gaps");
@@ -918,12 +1026,13 @@ public class GameManager : MonoBehaviour
     {
         if (data == null || state == State.Menu || hud == null) return;
         var tags = new List<string>();
+        if (previewing) tags.Add("PREVIEW");
         if (data.freeLayout) tags.Add("LIFTS");
         if (data.Pairs > 1) tags.Add(data.crossing ? "2 BALLS · CROSS" : "2 BALLS");
         if (data.shortOnPipe) tags.Add("REUSE PIPES");
         if (data.HasGates) tags.Add("GATE");
         if (data.HasGaps) tags.Add("GAP");
-        hud.SetTitle($"Level {level}", $"{size}×{size} BOARD", tags);
+        hud.SetTitle(previewing ? ThemeShop.Current.name : endless != null ? $"Endless {endless.Stage}" : $"Level {level}", $"{size}×{size} BOARD", tags);
         hud.SetCounters(moves, data.starMoves, waits, data.starWaits);
         string msg = ""; bool warn = false;
         if (state == State.Ready) msg = Intro();
@@ -1049,6 +1158,8 @@ public class GameManager : MonoBehaviour
     void FlyBack(PipePiece g, PipePiece p, Vector3 origin, float originScale, bool shake)
     {
         flyers.Add(g.gameObject);
+        if (shake) { PipeAudio.Play(Sfx.Reject); PipeAudio.Vibrate(35); }   // dropped on a cell it can't go
+        else PipeAudio.Play(Sfx.Pickup, 0.7f, 0.6f);                        // let go off the board: just slides back
         var t = g.transform;
         Tween.Kill(t, "scale");
         Vector3 start = t.position; float s0 = t.localScale.x;
@@ -1101,6 +1212,8 @@ public class GameManager : MonoBehaviour
     {
         int i = balls.IndexOf(b);
         if (i < 0 || data == null || i >= data.Pairs) return;
+        PipeAudio.Play(Sfx.Goal);
+        PipeAudio.Vibrate(25);
         var cell = data.goalCells[i];
         var goal = InBoard(cell) ? grid[cell.y, cell.x] : null;
         var t = b.transform; var s0 = ballScale;

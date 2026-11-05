@@ -222,6 +222,8 @@ public class PressSink : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, 
         if (down || target == null) return;
         if (!hasRest || !Tween.IsRunning(target, "anchored")) { rest = target.anchoredPosition; hasRest = true; }
         down = true;
+        var sel = GetComponent<Selectable>();
+        if (sel == null || sel.IsInteractable()) PipeAudio.Play(Sfx.Tap);   // every chunky / icon button clicks
         Tween.Anchored(target, target.anchoredPosition, rest + Vector2.down * distance, 0.07f, Ease.OutCubic);
     }
     public void OnPointerUp(PointerEventData e) => Release(true);

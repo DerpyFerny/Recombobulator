@@ -1,0 +1,58 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 10030ee8365cc4f4894cd2e078d9ed12, type: 3}
+  m_Name: PipeDropSkin_candy
+  m_EditorClassIdentifier: 
+  display: {fileID: 11400000, guid: 5506ae790e9a57546a3cd12f1bc795fb, type: 2}
+  heading: {fileID: 11400000, guid: 4f7403cf51e1a2941a02941c85c62f6f, type: 2}
+  body: {fileID: 11400000, guid: 318248413a6c02645bcda0fe9fea1830, type: 2}
+  bodyBold: {fileID: 11400000, guid: 0d286ebe34ab3864a959e466957d8e11, type: 2}
+  bodyBlack: {fileID: 11400000, guid: a0ee356ecab32444ca04b295d5b754fb, type: 2}
+  rounded: {fileID: 21300000, guid: c30a8d1f2b537934fb3a9a58ed7678dd, type: 3}
+  roundedWorld: {fileID: 21300000, guid: 9986540d3c9ad31489094f03eadd08d9, type: 3}
+  slot: {fileID: 2659451119497864597, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  straight: {fileID: -1637467636227809388, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  corner: {fileID: -8299974320555651119, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  tee: {fileID: -5484292043437267035, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  cross: {fileID: -8251442080415751714, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  oneWay: {fileID: 4372817715255041155, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  rock: {fileID: 5401209469563074041, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  pit: {fileID: 5912480985218186723, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  booster: {fileID: -1296403142586277288, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  gate: {fileID: -1235621125314985543, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  gateOpen: {fileID: -6516608425650519371, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  plate: {fileID: 586189491108521247, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  plateHeld: {fileID: -4758970124781681350, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  lift: {fileID: 2269154833161983191, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  liftCornerRU: {fileID: -4989249068109244580, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  liftCornerUR: {fileID: -1449458903570295907, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  ballTileOrange: {fileID: -7052874485182212387, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  ballTileBlue: {fileID: -3167396572487876611, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  ballTileGrey: {fileID: -3402804914117711417, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  goalOrange: {fileID: -1278421067071988442, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  goalBlue: {fileID: 8746131235885479952, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  ballOrange: {fileID: 5205919749351545402, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  ballBlue: {fileID: -7204830826436000213, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  ballGrey: {fileID: 8050588693810795642, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  starOn: {fileID: 8374969697764938705, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  starOff: {fileID: 5822532588768132482, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconBack: {fileID: 6400631712727101733, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconMenu: {fileID: 1451857640193238898, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconReset: {fileID: 7719759085869760492, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconSettings: {fileID: 6499198523774031221, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconMoves: {fileID: 8910535327241104406, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconWaits: {fileID: 495144240552160821, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconLock: {fileID: -6620995377336638544, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  iconShop: {fileID: 2440621802754603275, guid: 4ec38da017547c8b6a369f0fa1a0e3ab, type: 3}
+  glyphSound: {fileID: -4945065166678600718, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
+  glyphMusic: {fileID: -9174647519384715671, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
+  glyphVibration: {fileID: -8548447807612799291, guid: fc64057f0033548539e40dec4a5219fb, type: 3}

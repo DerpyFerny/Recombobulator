@@ -9,6 +9,9 @@ using UnityEngine.TextCore.LowLevel;
 // Slices Assets/PipeDrop/Art/PipeDropSheet.png (exported from the Figma "Unity export sheet" frame at 4x),
 // builds TextMeshPro font assets from Assets/PipeDrop/Fonts, generates rounded UI shapes,
 // and fills Assets/PipeDrop/Resources/PipeDropSkin.asset. Re-run it after re-exporting the sheet from Figma.
+// Menu: Pipe Drop > Import Theme Sheets
+// Slices every Assets/PipeDrop/Art/Themes/PipeDropSheet_<themeId>.png (the same sheet exported in each shop theme)
+// into Resources/PipeDropSkin_<themeId>.asset, sharing the fonts and rounded shapes of the Classic skin.
 public static class PipeDropArtImporter
 {
     const string Sheet = "Assets/PipeDrop/Art/PipeDropSheet.png";
@@ -23,7 +26,7 @@ public static class PipeDropArtImporter
         new[] { "booster", "gate", "gateOpen", "plate", "plateHeld", "lift", "liftCornerRU", "liftCornerUR" },
         new[] { "ballTileOrange", "ballTileBlue", "ballTileGrey", "goalOrange", "goalBlue" },
         new[] { "ballOrange", "ballBlue", "ballGrey", "starOn", "starOff" },
-        new[] { "iconBack", "iconMenu", "iconReset", "iconSettings", "iconMoves", "iconWaits", "iconLock" },
+        new[] { "iconBack", "iconMenu", "iconReset", "iconSettings", "iconMoves", "iconWaits", "iconLock", "iconShop" },
     };
 
     [MenuItem("Pipe Drop/Import Figma Art")]
@@ -54,10 +57,76 @@ public static class PipeDropArtImporter
         so.ApplyModifiedPropertiesWithoutUndo();
         EditorUtility.SetDirty(skin);
         AssetDatabase.SaveAssets();
+        ImportGlyphs();
         Debug.Log($"Pipe Drop: imported {sprites.Count} sprites, 5 fonts and the rounded shapes into {SkinPath}");
     }
 
-    static Dictionary<string, Sprite> SliceSheet()
+    [MenuItem("Pipe Drop/Import Theme Sheets")]
+    public static void ImportThemes()
+    {
+        var classic = AssetDatabase.LoadAssetAtPath<UISkin>(SkinPath);
+        if (classic == null) { Debug.LogError("Pipe Drop: run Import Figma Art first (the Classic skin is missing)."); return; }
+        int n = 0;
+        foreach (var path in Directory.GetFiles("Assets/PipeDrop/Art/Themes", "PipeDropSheet_*.png"))
+        {
+            string sheet = path.Replace('\\', '/');
+            string id = Path.GetFileNameWithoutExtension(sheet).Substring("PipeDropSheet_".Length);
+            var sprites = SliceSheet(sheet);
+            string skinPath = $"Assets/PipeDrop/Resources/PipeDropSkin_{id}.asset";
+            var skin = AssetDatabase.LoadAssetAtPath<UISkin>(skinPath);
+            if (skin == null) { skin = ScriptableObject.CreateInstance<UISkin>(); AssetDatabase.CreateAsset(skin, skinPath); }
+            skin.display = classic.display; skin.heading = classic.heading; skin.body = classic.body;
+            skin.bodyBold = classic.bodyBold; skin.bodyBlack = classic.bodyBlack;
+            skin.rounded = classic.rounded; skin.roundedWorld = classic.roundedWorld;
+            var so = new SerializedObject(skin);
+            foreach (var kv in sprites) { var prop = so.FindProperty(kv.Key); if (prop != null) prop.objectReferenceValue = kv.Value; }
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(skin);
+            n++;
+        }
+        AssetDatabase.SaveAssets();
+        ImportGlyphs();
+        Debug.Log($"Pipe Drop: imported {n} theme skins");
+    }
+
+    // Menu: Pipe Drop > Import Glyphs
+    // Slices Assets/PipeDrop/Art/Glyphs.png (the white Figma "Unity glyph sheet", 64px cells at 4x) and puts the
+    // glyphs into every skin in Resources (they're tinted in code, so one sheet serves every theme).
+    [MenuItem("Pipe Drop/Import Glyphs")]
+    public static void ImportGlyphs()
+    {
+        const string path = "Assets/PipeDrop/Art/Glyphs.png";
+        if (!File.Exists(path)) return;
+        string[] names = { "glyphSound", "glyphMusic", "glyphVibration" };
+        AssetDatabase.ImportAsset(path);
+        var imp = (TextureImporter)AssetImporter.GetAtPath(path);
+        var metas = new List<SpriteMetaData>();
+        for (int i = 0; i < names.Length; i++)
+            metas.Add(new SpriteMetaData { name = names[i], rect = new Rect(i * Cell, 0, Cell, Cell), alignment = (int)SpriteAlignment.Center, pivot = new Vector2(0.5f, 0.5f) });
+        imp.textureType = TextureImporterType.Sprite;
+        imp.spriteImportMode = SpriteImportMode.Multiple;
+        imp.mipmapEnabled = false; imp.alphaIsTransparency = true; imp.filterMode = FilterMode.Bilinear;
+        imp.textureCompression = TextureImporterCompression.Uncompressed;
+#pragma warning disable 618
+        imp.spritesheet = metas.ToArray();
+#pragma warning restore 618
+        imp.SaveAndReimport();
+        var sprites = new Dictionary<string, Sprite>();
+        foreach (var o in AssetDatabase.LoadAllAssetsAtPath(path)) if (o is Sprite s) sprites[s.name] = s;
+        foreach (var guid in AssetDatabase.FindAssets("t:UISkin", new[] { "Assets/PipeDrop/Resources" }))
+        {
+            var skin = AssetDatabase.LoadAssetAtPath<UISkin>(AssetDatabase.GUIDToAssetPath(guid));
+            var so = new SerializedObject(skin);
+            foreach (var kv in sprites) { var prop = so.FindProperty(kv.Key); if (prop != null) prop.objectReferenceValue = kv.Value; }
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(skin);
+        }
+        AssetDatabase.SaveAssets();
+    }
+
+    static Dictionary<string, Sprite> SliceSheet() => SliceSheet(Sheet);
+
+    static Dictionary<string, Sprite> SliceSheet(string Sheet)
     {
         AssetDatabase.ImportAsset(Sheet);
         var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(Sheet);

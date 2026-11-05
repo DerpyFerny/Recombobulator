@@ -28,6 +28,8 @@ public class BallController : MonoBehaviour
     bool inited;
 
     public const float Radius = 0.1f;
+    // Where the grey weight ball comes to rest on its plate, relative to the plate centre: on top of the sunken pad.
+    static readonly Vector2 WeightRest = new Vector2(0f, -0.06f);
     public Vector2 Position => rb.position;
     public Vector2 Velocity { get => GetVelocity(rb); set => SetVelocity(rb, value); }
 
@@ -109,6 +111,11 @@ public class BallController : MonoBehaviour
             HasArrived = true;
             rb.bodyType = RigidbodyType2D.Kinematic;
             SetVelocity(rb, Vector2.zero);
+            if (IsWeight)   // settle onto the pressure pad instead of stopping in the pipe above it
+            {
+                rb.position = target + WeightRest;
+                transform.position = rb.position;
+            }
             Finished?.Invoke(BallResult.Won);
         }
     }

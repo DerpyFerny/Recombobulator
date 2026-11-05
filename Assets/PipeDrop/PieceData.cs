@@ -104,19 +104,14 @@ public class PieceData
     public bool SameShape(PieceData o) => o != null && open == o.open && oneWay == o.oneWay && booster == o.booster && lift == o.lift;
 }
 
-// Colours that match each ball to its goal, plus the grey weight ball and the plate/gate colour.
+// Colours that match each ball to its goal, plus the grey weight ball and the plate/gate colour (from the theme on screen).
 public static class PairColors
 {
     public const int Weight = 2;
-    static readonly Color[] all =
-    {
-        new Color(0.91f, 0.54f, 0.05f),   // orange
-        new Color(0.16f, 0.52f, 0.92f),   // blue
-        new Color(0.56f, 0.59f, 0.64f)    // grey weight ball
-    };
-    public static readonly Color Link = new Color(0.96f, 0.73f, 0.13f);      // plates and gates
-    public static readonly Color Booster = new Color(0.13f, 0.66f, 0.43f);   // booster chevrons
-    public static readonly Color Pit = new Color(0.08f, 0.11f, 0.17f);       // gap / pit cells
-    public static readonly Color Lift = new Color(0.56f, 0.36f, 0.92f);      // lift pipe chevrons
-    public static Color Get(int i) => all[Mathf.Clamp(i, 0, all.Length - 1)];
+    static ThemePalette P => ThemeShop.Current.palette;
+    public static Color Link => P.gold;          // plates and gates
+    public static Color Booster => P.green;      // booster chevrons
+    public static Color Pit => P.pitBase;        // gap / pit cells
+    public static Color Lift => P.lift;          // lift pipe chevrons
+    public static Color Get(int i) => i == 1 ? P.blue : i >= 2 ? P.grey : P.orange;
 }
