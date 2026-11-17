@@ -17,9 +17,9 @@ public class GameHud : MonoBehaviour
     GameObject root;
     CanvasGroup rootGroup;
     TextMeshProUGUI title, subtitle, message, movesValue, waitsValue;
-    RectTransform tagRow, counters, dropRt;
+    RectTransform tagRow, counters, dropRt, hintRt;
     readonly List<GameObject> tags = new List<GameObject>();
-    Button drop;
+    Button drop, hint;
     int lastMoves = -1, lastWaits = -1;
     string lastMessage = "";
 
@@ -36,7 +36,8 @@ public class GameHud : MonoBehaviour
     int winStarCount;
 
     static readonly Vector2 CardRest = new Vector2(0, 40);
-    static readonly Vector2 DropRest = new Vector2(0, 63);
+    // Bottom row, 984 wide: a square Hint button (168) on the left, 24 gap, Drop fills the rest (792).
+    static readonly Vector2 DropRest = new Vector2(96, 63), HintRest = new Vector2(-408, 63);
 
     public void Build(Canvas c, GameManager gm)
     {
@@ -94,8 +95,19 @@ public class GameHud : MonoBehaviour
         // --- drop button ---
         drop = UIKit.Chunky(root.transform, "Drop", "Drop ball", Theme.Orange, Theme.OrangeEdge, Theme.OnAccent, 54, 15, 66);
         dropRt = drop.GetComponent<RectTransform>();
-        UIKit.Place(dropRt, new Vector2(0.5f, 0), new Vector2(0.5f, 0), DropRest, new Vector2(984, 168));
+        UIKit.Place(dropRt, new Vector2(0.5f, 0), new Vector2(0.5f, 0), DropRest, new Vector2(792, 168));
         drop.onClick.AddListener(() => game.DropBall());
+
+        // --- hint button (square, left): watch a rewarded ad to see where one piece goes ---
+        hint = UIKit.Chunky(root.transform, "Hint", "", Theme.Navy, Theme.NavyEdge, Theme.OnAccent, 54, 15, 10);
+        hintRt = hint.GetComponent<RectTransform>();
+        UIKit.Place(hintRt, new Vector2(0.5f, 0), new Vector2(0.5f, 0), HintRest, new Vector2(168, 168));
+        hint.onClick.AddListener(() => game.RequestHint());
+        var bulb = UIKit.Picture(hintRt.Find("face"), "glyph", skin.glyphHint, 96);
+        bulb.color = Theme.OnAccent;
+        var badge = UIKit.Shape(hintRt, "AdBadge", Theme.Gold, 21f);
+        UIKit.Place(badge.rectTransform, new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(-12, -2), new Vector2(72, 42));
+        UIKit.Stretch(UIKit.Text(badge.transform, "AD", skin.display, 27, Theme.Ink).rectTransform);
 
         BuildWin(skin);
         root.SetActive(false);
@@ -206,8 +218,33 @@ public class GameHud : MonoBehaviour
     public void SetDrop(string label, bool visible)
     {
         UIKit.SetVisible(drop.gameObject, visible);
+        UIKit.SetVisible(hint.gameObject, visible);
         UIKit.LabelOf(drop).text = label;
     }
+
+    // Tutorial / hint hand: a UI image on top of the HUD, its pivot on the fingertip, moved in screen coordinates.
+    Image hand;
+    Camera UiCam => canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+
+    public Image Hand
+    {
+        get
+        {
+            if (hand != null) return hand;
+            hand = UIKit.Picture(root.transform, "Hand", UIKit.Skin.hand, 150f);
+            hand.rectTransform.pivot = new Vector2(116f / 256f, 1f - 48f / 256f);   // fingertip in Glyphs.png cell 4
+            hand.gameObject.SetActive(false);
+            return hand;
+        }
+    }
+
+    public void HandAt(Vector2 screen)
+    {
+        RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)root.transform, screen, UiCam, out var p);
+        Hand.rectTransform.localPosition = p;
+    }
+
+    public Vector2 DropScreen() => RectTransformUtility.WorldToScreenPoint(UiCam, dropRt.TransformPoint(dropRt.rect.center));
 
     public void SetTitle(string text, string sub, List<string> tagTexts)
     {
@@ -275,7 +312,8 @@ public class GameHud : MonoBehaviour
         Tween.Anchored(tr, new Vector2(0, -30 + 90), new Vector2(0, -30), 0.5f, Ease.OutBack, 0.05f);
         Tween.Fade(title, 0f, 1f, 0.3f, Ease.OutCubic, 0.05f);
         Tween.Scale(counters, Vector3.one * 0.8f, Vector3.one, 0.4f, Ease.OutBack, 0.2f);
-        Tween.Anchored(dropRt, new Vector2(0, -260), DropRest, 0.5f, Ease.OutBack, 0.45f);
+        Tween.Anchored(dropRt, new Vector2(DropRest.x, -260), DropRest, 0.5f, Ease.OutBack, 0.45f);
+        Tween.Anchored(hintRt, new Vector2(HintRest.x, -260), HintRest, 0.5f, Ease.OutBack, 0.4f);
     }
 
     // caption: small line above the title ("LEVEL 12" or the endless run); nextLabel: text on the Next button.

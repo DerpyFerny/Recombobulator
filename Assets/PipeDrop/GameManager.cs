@@ -92,6 +92,7 @@ public class GameManager : MonoBehaviour
         if (cam == null) cam = Camera.main;
         Time.timeScale = 1f;                        // in case the scene was reloaded while the in-game settings had paused it
         PipeAudio.Init();                           // sound, music and vibration (synthesized in code)
+        Ads.Init();                                 // LevelPlay: rewarded hint + interstitial between levels
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = Theme.Canvas;
         if (ball != null) ballScale = ball.transform.localScale;
@@ -125,6 +126,7 @@ public class GameManager : MonoBehaviour
         endless = null;                            // the endless number stays saved for next time
         previewing = false;
         if (stageWait != null) { StopCoroutine(stageWait); stageWait = null; }
+        StopHand();
         CancelDrag();
         ClearBoard();
         if (ball != null) ball.gameObject.SetActive(false);
@@ -157,10 +159,17 @@ public class GameManager : MonoBehaviour
         introFull = false;
     }
 
+    bool adShowing;
     public void NextLevel()
     {
-        if (stageWait != null) return;                              // already waiting for the next endless stage
+        if (stageWait != null || adShowing) return;                 // already waiting for the next endless stage / an ad
         if (previewing) { ThemeShop.EndPreview(); return; }         // preview win: back to the shop
+        adShowing = true;
+        Ads.LevelFinished(() => { adShowing = false; GoNext(); });  // interstitial every 5 levels or 3+ minutes
+    }
+
+    void GoNext()
+    {
         if (endless != null) { if (endless.NextReady) NextEndlessStage(); else WaitForStage(() => endless != null && endless.NextReady, NextEndlessStage); }
         else if (level < LevelCurve.LevelCount) StartLevelNumber(level + 1);
         else if (PipeProgress.EndlessUnlocked)                      // beating level 50 opens endless mode
@@ -244,6 +253,107 @@ public class GameManager : MonoBehaviour
     }
     public void NewLayout() => ResetLevel();       // old button hookup still points here
 
+    // ---------- tutorial & hint hand ----------
+    // The hand shows one drag (tray or misplaced piece -> its cell in the intended solution). Level 1 tutorial: it
+    // repeats for every piece until the path is built, then taps Drop. A hint (paid with a rewarded ad) shows one drag twice.
+    Coroutine handRoutine;
+
+    public void RequestHint()
+    {
+        if (data == null || state == State.Menu || state == State.Win || handRoutine != null) return;
+        if (!FindHint(out _, out _)) { hud.SetMessage("Nothing left to move: drop the ball!", false); return; }
+        Ads.ShowRewarded(() => { if (state != State.Menu && state != State.Win) StartHand(false); },
+                         () => hud.SetMessage("No ad available right now. Try again in a moment.", true));
+    }
+
+    // Next step of the intended solution: the first solution cell without the right piece, and a piece that can go there
+    // (from the tray, or from a board cell where it isn't part of the solution).
+    bool FindHint(out PipePiece piece, out Vector2Int cell)
+    {
+        piece = null; cell = default;
+        var correct = new HashSet<PipePiece>();
+        foreach (var sp in data.solutionPieces)
+        {
+            var at = grid[sp.cell.y, sp.cell.x];
+            if (at != null && at.Data.SameShape(sp.data)) correct.Add(at);
+        }
+        foreach (var sp in data.solutionPieces)
+        {
+            var at = grid[sp.cell.y, sp.cell.x];
+            if (at != null && (correct.Contains(at) || at.Data.IsFixed)) continue;
+            foreach (var t in tray) if (t != null && t.Data.SameShape(sp.data)) { piece = t; break; }
+            if (piece == null)
+                foreach (var p in grid) if (p != null && !p.Data.IsFixed && !correct.Contains(p) && p.Data.SameShape(sp.data)) { piece = p; break; }
+            if (piece != null) { cell = sp.cell; return true; }
+        }
+        return false;
+    }
+
+    void StartHand(bool tutorial)
+    {
+        if (hud == null) return;
+        StopHand();
+        handRoutine = StartCoroutine(HandLoop(tutorial));
+    }
+
+    void StopHand()
+    {
+        if (handRoutine != null) { StopCoroutine(handRoutine); handRoutine = null; }
+        if (hud != null) hud.Hand.gameObject.SetActive(false);
+    }
+
+    bool HandInterrupted => dragged != null || state == State.Run || state == State.Win || state == State.Menu;
+
+    System.Collections.IEnumerator HandLoop(bool tutorial)
+    {
+        if (tutorial) yield return new WaitForSeconds(1.2f);          // let the level intro finish
+        for (int shown = 0; tutorial || shown < 2;)
+        {
+            if (state == State.Win || state == State.Menu) break;
+            if (HandInterrupted) { yield return null; continue; }   // wait while the player drags or the ball rolls
+            if (FindHint(out var piece, out var cell))
+                yield return HandShow(cam.WorldToScreenPoint(piece.transform.position), cam.WorldToScreenPoint(CellCenter(cell)), true);
+            else if (tutorial) yield return HandShow(hud.DropScreen(), hud.DropScreen(), false);
+            else break;
+            shown++;
+            yield return new WaitForSeconds(0.6f);
+        }
+        hud.Hand.gameObject.SetActive(false);
+        handRoutine = null;
+    }
+
+    // Fade in, press, (drag), release, fade out. A tap presses twice. Any player drag or a drop hides the hand.
+    System.Collections.IEnumerator HandShow(Vector2 from, Vector2 to, bool drag)
+    {
+        var hand = hud.Hand; var tr = hand.rectTransform;
+        tr.SetAsLastSibling();
+        hand.gameObject.SetActive(true);
+        hud.HandAt(from);
+        System.Action<float> alpha = a => { var c = hand.color; c.a = a; hand.color = c; };
+        System.Action<float> scale = s => tr.localScale = Vector3.one * s;
+        yield return HandPhase(0.25f, k => { alpha(k); scale(Mathf.Lerp(1.2f, 1f, k)); });
+        for (int i = 0; i < (drag ? 1 : 2); i++)
+        {
+            yield return HandPhase(0.15f, k => scale(Mathf.Lerp(1f, 0.82f, k)));
+            if (drag) yield return HandPhase(0.8f, k => hud.HandAt(Vector2.Lerp(from, to, Mathf.SmoothStep(0f, 1f, k))));
+            yield return HandPhase(0.15f, k => scale(Mathf.Lerp(0.82f, 1f, k)));
+            if (!drag) yield return HandPhase(0.2f, k => { });
+        }
+        yield return HandPhase(0.25f, k => alpha(1f - k));
+        hand.gameObject.SetActive(false);
+    }
+
+    System.Collections.IEnumerator HandPhase(float duration, System.Action<float> step)
+    {
+        for (float t = 0f; t < duration; t += Time.deltaTime)
+        {
+            if (HandInterrupted) { hud.Hand.gameObject.SetActive(false); yield break; }
+            step(t / duration);
+            yield return null;
+        }
+        if (!HandInterrupted) step(1f);
+    }
+
     // ---------- level setup ----------
     static void Kill(GameObject go)
     {
@@ -276,6 +386,8 @@ public class GameManager : MonoBehaviour
 
         size = data.size; moves = 0; drops = 0; waits = 0; hasDropped = false; waitingForPipe = false; idleTime = 0f; failMessage = null;
         state = State.Ready;
+        StopHand();
+        if (level == 1 && endless == null && !previewing && PipeProgress.Stars(1) == 0) StartHand(true);   // tutorial until level 1 is beaten
         grid = new PipePiece[size, size];
         foreach (var r in data.rocks) rocks.Add(r);
         foreach (var g in data.gaps) gaps.Add(g);

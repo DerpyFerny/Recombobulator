@@ -27,7 +27,9 @@ public class UISkin : ScriptableObject
     public Sprite iconBack, iconMenu, iconReset, iconSettings, iconMoves, iconWaits, iconLock, iconShop;
 
     [Header("White glyphs (Art/Glyphs.png), tinted in code: settings toggles")]
-    public Sprite glyphSound, glyphMusic, glyphVibration;
+    public Sprite glyphSound, glyphMusic, glyphVibration, glyphHint;
+    [Tooltip("Tutorial / hint pointing hand (cell 4 of Glyphs.png, already coloured)")]
+    public Sprite hand;
 
     public bool HasTileArt => straight != null && corner != null;
 

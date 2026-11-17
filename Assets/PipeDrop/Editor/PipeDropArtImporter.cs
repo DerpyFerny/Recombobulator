@@ -97,7 +97,7 @@ public static class PipeDropArtImporter
     {
         const string path = "Assets/PipeDrop/Art/Glyphs.png";
         if (!File.Exists(path)) return;
-        string[] names = { "glyphSound", "glyphMusic", "glyphVibration" };
+        string[] names = { "glyphSound", "glyphMusic", "glyphVibration", "hand", "glyphHint" };
         AssetDatabase.ImportAsset(path);
         var imp = (TextureImporter)AssetImporter.GetAtPath(path);
         var metas = new List<SpriteMetaData>();
