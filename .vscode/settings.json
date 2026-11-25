@@ -56,5 +56,6 @@
         "temp/": true,
         "Temp/": true
     },
-    "dotnet.defaultSolution": "Recombobulator.sln"
+    "dotnet.defaultSolution": "Recombobulator.sln",
+    "dotrush.roslyn.projectOrSolutionFiles": []
 }
