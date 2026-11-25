@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 // Portrait mobile layout. Board top-left is world (0,0); cell (col,row) has its centre at (col+0.5, -(row+0.5)).
 // The tray sits below the board. Pieces can be moved at any time EXCEPT the piece a ball is inside.
-// Levels 1-50 are fixed (see LevelCurve). Levels 10/20/30/44/45/50 have two colour-matched balls and goals.
+// Levels 1-10 are fixed demo layouts (see LevelCurve). Level 5 has two colour-matched balls and goals.
 // Levels 20-35 add mechanics: short on pipe (empty cells hold the ball), plates & gates (grey weight ball), gaps (boosters).
 // Stars: 1 for reaching the goal(s), +1 for few enough moves, +1 if the ball never had to wait for a pipe
 // (short-on-pipe levels allow one wait per missing piece). Rock cells can't hold pieces.
@@ -135,7 +135,7 @@ public class GameManager : MonoBehaviour
         Refresh();
     }
 
-    // Starts level 1-50. The same level number always gives the same layout.
+    // Starts level 1-10. The same level number always gives the same layout.
     public void StartLevelNumber(int lvl) => StartLevelNumber(lvl, false);
 
     // Theme preview from the shop: the scene was rebuilt in the theme being tried; play a fixed level in it.
@@ -172,7 +172,7 @@ public class GameManager : MonoBehaviour
     {
         if (endless != null) { if (endless.NextReady) NextEndlessStage(); else WaitForStage(() => endless != null && endless.NextReady, NextEndlessStage); }
         else if (level < LevelCurve.LevelCount) StartLevelNumber(level + 1);
-        else if (PipeProgress.EndlessUnlocked)                      // beating level 50 opens endless mode
+        else if (PipeProgress.EndlessUnlocked)                      // beating the last level opens endless mode
         {
             PrepareEndless();
             if (EndlessReadyToStart) StartEndless(); else WaitForStage(() => EndlessReadyToStart, StartEndless);

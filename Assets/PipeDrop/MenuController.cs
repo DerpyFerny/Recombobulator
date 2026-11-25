@@ -29,9 +29,8 @@ public class MenuController : MonoBehaviour
     // Level select chapters: (first, last, title)
     static readonly (int a, int b, string title)[] Chapters =
     {
-        (1, 3, "3×3 board"), (4, 8, "4×4 board"), (9, 14, "5×5 board"), (15, 19, "6×6 board"),
-        (20, 24, "Short on pipe"), (25, 29, "Plates & gates"), (30, 35, "Gaps & boosters"),
-        (36, 39, "7×7 board"), (40, 45, "Lifts"), (46, 50, "Final stretch")
+        (1, 2, "3×3 board"), (3, 3, "One-way pipes"), (4, 4, "Rocks"), (5, 5, "Two balls"),
+        (6, 6, "Short on pipe"), (7, 7, "Plates & gates"), (8, 8, "Gaps & boosters"), (9, 9, "Lifts"), (10, 10, "Final stretch")
     };
 
     void Start()
@@ -68,7 +67,7 @@ public class MenuController : MonoBehaviour
             hero.localRotation = Quaternion.Euler(0, 0, 6f + Mathf.Sin(t * Mathf.PI * 2f / 4.4f) * 1.2f);
         }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-        if (Input.GetKeyDown(KeyCode.F12)) DebugUnlockAllStars();   // debug: 3 stars on every level (150)
+        if (Input.GetKeyDown(KeyCode.F12)) DebugUnlockAllStars();   // debug: 3 stars on every level
 #endif
         if (!Input.GetKeyDown(KeyCode.Escape)) return;          // Android back button
         if (settingsPanel.activeSelf) CloseSettings();
@@ -86,7 +85,7 @@ public class MenuController : MonoBehaviour
         mainStars.text = $"{PipeProgress.TotalStars()} / {LevelCurve.LevelCount * 3}";
         mainBalance.text = ThemeShop.Balance.ToString();
         continueText.text = $"Continue from level {PipeProgress.FurthestUnbeaten()}";
-        bool endlessOpen = PipeProgress.EndlessUnlocked || unlockAllLevels;     // beat level 50 (or testing mode)
+        bool endlessOpen = PipeProgress.EndlessUnlocked || unlockAllLevels;     // beat the last level (or testing mode)
         endlessButton.gameObject.SetActive(endlessOpen);
         UIKit.LabelOf(endlessButton).text = PipeProgress.EndlessLevel > 1 ? $"Endless {PipeProgress.EndlessLevel}" : "Endless";   // where you'll continue
         UIKit.TopLeft(levelsButtonRt, 120, 1494, endlessOpen ? 408 : 840, 168);  // Levels shares the row with Endless once it opens
@@ -223,7 +222,7 @@ public class MenuController : MonoBehaviour
 
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-    // F12 (editor and development builds only): gives 3 stars on all 50 levels, then refreshes whichever menu is open.
+    // F12 (editor and development builds only): gives 3 stars on every level, then refreshes whichever menu is open.
     void DebugUnlockAllStars()
     {
         for (int i = 1; i <= LevelCurve.LevelCount; i++) PipeProgress.Record(i, 3);
@@ -549,7 +548,7 @@ public class MenuController : MonoBehaviour
             var h1 = UIKit.Text(head, ch.title, skin.heading, 54, Theme.Ink, TextAlignmentOptions.BottomLeft);
             h1.enableWordWrapping = false;
             h1.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
-            var h2 = UIKit.Text(head, $"LEVELS {ch.a}–{ch.b}", skin.bodyBold, 33, Theme.Muted, TextAlignmentOptions.BottomRight);
+            var h2 = UIKit.Text(head, ch.a == ch.b ? $"LEVEL {ch.a}" : $"LEVELS {ch.a}–{ch.b}", skin.bodyBold, 33, Theme.Muted, TextAlignmentOptions.BottomRight);
             h2.enableWordWrapping = false; h2.characterSpacing = 4;
             var h2le = h2.gameObject.AddComponent<LayoutElement>(); h2le.preferredWidth = 360; h2le.minWidth = 360;
 
@@ -569,7 +568,7 @@ public class MenuController : MonoBehaviour
         var skin = UIKit.Skin;
         bool open = PipeProgress.Unlocked(level, unlockAllLevels);
         bool isCurrent = open && level == current;
-        bool two = LevelCurve.TwoBalls(level);
+        bool two = LevelCurve.TwoBalls(LevelCurve.Source(level));
         int stars = PipeProgress.Stars(level);
 
         var cell = UIKit.Rect("Level " + level, parent);

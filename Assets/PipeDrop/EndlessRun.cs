@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 
-// Endless mode, unlocked by beating level 50: Endless 1, 2, 3... forever, built with the rules of levels 40-50.
+// Endless mode, unlocked by beating the last level: Endless 1, 2, 3... forever, built with the rules of levels 40-50.
 // Each player has their own endless sequence, set by a random "world seed" saved with their progress
 // (PipeProgress.EndlessSeed). Closing and reopening the game gives the same levels; resetting progress picks a new
 // seed, so the whole sequence is different. No level data is stored: each level's rule set and layout are worked out

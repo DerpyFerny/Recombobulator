@@ -52,10 +52,18 @@ public class LevelData
     public int starWaits;             // third star: the ball may wait at most this many times (0, or the pieces a short-on-pipe level is missing)
 }
 
-// The difficulty curve for levels 1-50. Everything that changes with the level number lives here.
+// The difficulty curve. The game ships 10 demo levels; each one is a layout picked from the original 50-level set,
+// whose rules (below, by source level number) still build those layouts and the Endless stages (rules 40-50).
 public static class LevelCurve
 {
-    public const int LevelCount = 50;
+    public const int LevelCount = 10;   // levels the player sees
+    public const int RuleCount = 50;    // the original curve the generator still understands
+
+    // Demo level -> source level. One new mechanic per level, combined in the finale:
+    //   1 basics (tutorial)  2 corners  3 one-way pipe  4 rocks + pre-placed pieces  5 two balls
+    //   6 short on pipe  7 plates & gates  8 gap + booster  9 lifts  10 lifts + plates & gates
+    static readonly int[] DemoSource = { 1, 2, 7, 13, 10, 22, 27, 32, 40, 48 };
+    public static int Source(int level) => DemoSource[Mathf.Clamp(level, 1, LevelCount) - 1];
 
     // Late-game order (see LevelGenerator.SeedOverride for where each layout came from):
     //   40 lifts, goal above the start   41-43 plain 7x7   44 two balls crossing   45 two balls on lifts
@@ -158,12 +166,13 @@ public static class LevelGenerator
     public static int DefaultSeed(int level) => 7001 + level * 131;
     public static int Seed(int level) => SeedOverride.TryGetValue(level, out var s) ? s : DefaultSeed(level);
 
-    public static LevelData Generate(int level) => GenerateWithSeed(level, Seed(Mathf.Clamp(level, 1, LevelCurve.LevelCount)));
+    // Demo level N (1-10) is the layout of its source level in the original 50-level set.
+    public static LevelData Generate(int level) { int src = LevelCurve.Source(level); return GenerateWithSeed(src, Seed(src)); }
 
     // Mechanic levels use extra random numbers; every other level draws exactly the same numbers as before.
     public static LevelData GenerateWithSeed(int level, int seed)
     {
-        level = Mathf.Clamp(level, 1, LevelCurve.LevelCount);
+        level = Mathf.Clamp(level, 1, LevelCurve.RuleCount);
         var rng = new LevelRng(seed);
         if (LevelCurve.FreeLayout(level)) return GenerateFree(level, rng);
         int n = LevelCurve.Size(level);
@@ -984,7 +993,7 @@ public static class LevelGenerator
             int oneWays = 0;
             foreach (var sp in d.solutionPieces) if (sp.data.oneWay != Sides.None && !sp.data.booster && !sp.data.lift) oneWays++;
             int spares = d.tray.Count + d.prefilled.Count + d.shortBy - d.solutionPieces.Count;
-            sb.AppendLine($"{level},{d.size}x{d.size},{d.Pairs},{(d.crossing ? "yes" : "no")},{LevelCurve.Mechanics(level)},{d.solutionPieces.Count},{d.prefilled.Count},{spares},{d.tray.Count},{d.shortBy},{d.rocks.Count},{d.gaps.Count},{d.gates.Count},{oneWays},{d.starMoves},{d.starWaits}");
+            sb.AppendLine($"{level},{d.size}x{d.size},{d.Pairs},{(d.crossing ? "yes" : "no")},{LevelCurve.Mechanics(LevelCurve.Source(level))},{d.solutionPieces.Count},{d.prefilled.Count},{spares},{d.tray.Count},{d.shortBy},{d.rocks.Count},{d.gaps.Count},{d.gates.Count},{oneWays},{d.starMoves},{d.starWaits}");
         }
         return sb.ToString();
     }

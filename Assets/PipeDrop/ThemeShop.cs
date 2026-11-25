@@ -18,7 +18,7 @@ public class ShopTheme
 }
 
 // The theme shop: every theme re-skins the colours and the piece sprites (its own UISkin, exported from the Figma
-// "Shop Themes" page). Themes cost stars: the spendable balance is every star earned (best stars on levels 1-50
+// "Shop Themes" page). Themes cost stars: the spendable balance is every star earned (best stars on levels 1-10
 // plus stars from Endless stages) minus 15 for each theme unlocked. Classic is free.
 // Switching theme (equip or preview) reloads the scene, so every screen is rebuilt in the new look.
 public static class ThemeShop

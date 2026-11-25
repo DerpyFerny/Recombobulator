@@ -27,7 +27,7 @@ public static class PipeProgress
         set { PlayerPrefs.SetInt(LastKey, value); PlayerPrefs.Save(); }
     }
 
-    // Where the Play button goes: the level after the furthest one you've beaten (level 1 for a new player, 50 once all are done).
+    // Where the Play button goes: the level after the furthest one you've beaten (level 1 for a new player, the last level once all are done).
     public static int FurthestUnbeaten()
     {
         for (int i = LevelCurve.LevelCount; i >= 1; i--)
@@ -43,7 +43,7 @@ public static class PipeProgress
     }
 
     // ---------- endless mode ----------
-    public static bool EndlessUnlocked => Stars(LevelCurve.LevelCount) > 0;   // beat level 50
+    public static bool EndlessUnlocked => Stars(LevelCurve.LevelCount) > 0;   // beat the last level
     // The endless number you're on (starts at 1). Each number always builds the same layout, so only this is saved.
     public static int EndlessLevel
     {
@@ -74,7 +74,7 @@ public static class PipeProgress
         PlayerPrefs.SetInt(EndlessStarsKey, EndlessStars + stars);
         PlayerPrefs.Save();
     }
-    // Every star the player has earned (best stars on levels 1-50 + Endless). The shop spends from this.
+    // Every star the player has earned (best stars on levels 1-10 + Endless). The shop spends from this.
     public static int ShopStarsEarned() => TotalStars() + EndlessStars;
 
     public static void ResetAll()
