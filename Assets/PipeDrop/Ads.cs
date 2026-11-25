@@ -10,9 +10,9 @@ public static class Ads
 {
     // shortcut: LevelPlay sample-app test IDs; replace with your app key and ad unit IDs from the LevelPlay dashboard before release.
 #if UNITY_IOS
-    const string AppKey = "8545d445", RewardedId = "qwouvdrkuwivay5q", InterstitialId = "wmgt0712uuux8ju4";
+    const string AppKey = "2932df185", RewardedId = "0ulgug8y3mtndy7b", InterstitialId = "cr05abeuu6h6r020";
 #else
-    const string AppKey = "85460dcd", RewardedId = "76yy3nay3ceui2a3", InterstitialId = "aeyqi3vqlv6o8sh9";
+    const string AppKey = "2932df185", RewardedId = "0ulgug8y3mtndy7b", InterstitialId = "cr05abeuu6h6r020";
 #endif
     public const int LevelsBetweenAds = 5;
     public const float SecondsBetweenAds = 180f;
