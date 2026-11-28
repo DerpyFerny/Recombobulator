@@ -50,7 +50,7 @@ public class GameManager : MonoBehaviour
     public const float TileArtScale = 0.93f;               // Figma tiles leave a small gap between cells
     static UISkin Art => UISkin.Current != null && UISkin.Current.HasTileArt ? UISkin.Current : null;
 
-    int level = 1, size, moves, drops, waits, trayColumns, trayRows, lastW, lastH, ballCount;
+    int level = 1, size, moves, drops, trayColumns, trayRows, lastW, lastH, ballCount;
     float trayScale, simTime, idleTime;
     bool hasDropped, waitingForPipe;
     string failMessage;
@@ -238,7 +238,6 @@ public class GameManager : MonoBehaviour
         hasDropped = true;
         drops++;
         simTime = 0f; idleTime = 0f; waitingForPipe = false; failMessage = null;
-        waits = 0;                                                      // the wait star is judged on the winning drop
         visited.Clear(); lastPos.Clear(); lastProgress = 0f;
         for (int i = 0; i < ballCount; i++) lastPos.Add(balls[i].Position);
         state = State.Run;
@@ -263,7 +262,7 @@ public class GameManager : MonoBehaviour
         if (data == null || state == State.Menu || state == State.Win || handRoutine != null) return;
         if (!FindHint(out _, out _)) { hud.SetMessage("Nothing left to move: drop the ball!", false); return; }
         Ads.ShowRewarded(() => { if (state != State.Menu && state != State.Win) StartHand(false); },
-                         () => hud.SetMessage("No ad available right now. Try again in a moment.", true));
+                         () => hud.SetMessage(Debug.isDebugBuild ? "No ad: " + Ads.Status : "No ad available right now. Try again in a moment.", true));
     }
 
     // Next step of the intended solution: the first solution cell without the right piece, and a piece that can go there
@@ -384,7 +383,7 @@ public class GameManager : MonoBehaviour
         RestoreBallVisuals();                        // before EnsureBalls: clones copy ball #1's scale
         trayAnimate = false;
 
-        size = data.size; moves = 0; drops = 0; waits = 0; hasDropped = false; waitingForPipe = false; idleTime = 0f; failMessage = null;
+        size = data.size; moves = 0; drops = 0; hasDropped = false; waitingForPipe = false; idleTime = 0f; failMessage = null;
         state = State.Ready;
         StopHand();
         if (level == 1 && endless == null && !previewing && PipeProgress.Stars(1) == 0) StartHand(true);   // tutorial until level 1 is beaten
@@ -767,7 +766,7 @@ public class GameManager : MonoBehaviour
             idleTime += dt;
             if (idleTime > 0.5f && AnyWaitingAtCap())
             {
-                if (!waitingForPipe) { waitingForPipe = true; waits++; UpdateText(); }
+                if (!waitingForPipe) { waitingForPipe = true; UpdateText(); }
                 idleTime = 0.5f;                                                // wait as long as the player needs
                 lastProgress = simTime;
                 return;
@@ -1040,10 +1039,8 @@ public class GameManager : MonoBehaviour
         Refresh();
     }
 
-    // 1 star for reaching the goal, +1 for few enough moves, +1 if the ball didn't wait more than the level needs.
-    int StarCount() => 1 + (moves <= data.starMoves ? 1 : 0) + (waits <= data.starWaits ? 1 : 0);
-
-    string WaitGoal() => data.starWaits == 0 ? "no waiting" : data.starWaits == 1 ? "1 wait" : $"{data.starWaits} waits";
+    // Stars (LevelCurve.Stars): 3 for the fewest possible moves, 2 within the level's extra moves (3 early, 1 late), 1 for any finish.
+    int StarCount() => LevelCurve.Stars(moves, data.parMoves, data.twoStarMoves);
 
     void ShowStars()
     {
@@ -1088,12 +1085,11 @@ public class GameManager : MonoBehaviour
             hud.SetVisible(inLevel);
             hud.SetDrop(hasDropped ? "Drop again" : "Drop ball", inLevel && state != State.Win);
             if (state == State.Win && data != null && previewing)
-                hud.ShowWin("PREVIEW", ThemeShop.Current.name, StarCount(), moves, data.starMoves, waits, data.starWaits, "Back to shop");
+                hud.ShowWin("PREVIEW", ThemeShop.Current.name, StarCount(), moves, data.parMoves, data.twoStarMoves, "Back to shop");
             else if (state == State.Win && data != null && endless != null)
-                hud.ShowWin("ENDLESS " + endless.Stage, "Stage cleared!",
-                            StarCount(), moves, data.starMoves, waits, data.starWaits, "Next stage");
+                hud.ShowWin("ENDLESS " + endless.Stage, "Stage cleared!", StarCount(), moves, data.parMoves, data.twoStarMoves, "Next stage");
             else if (state == State.Win && data != null)
-                hud.ShowWin("LEVEL " + level, "Level complete!", StarCount(), moves, data.starMoves, waits, data.starWaits,
+                hud.ShowWin("LEVEL " + level, "Level complete!", StarCount(), moves, data.parMoves, data.twoStarMoves,
                             level < LevelCurve.LevelCount ? "Next level" : PipeProgress.EndlessUnlocked ? "Endless mode" : "All levels");
             else hud.HideWin();
         }
@@ -1131,24 +1127,19 @@ public class GameManager : MonoBehaviour
             return string.Join(" · ", shortHints);
         }
         if (data.Pairs > 1) return data.crossing ? "Two balls: their paths must cross." : "Two balls: match each to its colour.";
+        if (data.prefilled.Count > 0) return "Pieces already on the board can be moved or swapped.";
+        foreach (var sp in data.solutionPieces) if (sp.data.oneWay != Sides.None) return "Arrow pipes only let the ball roll one way.";
         return "Place the pieces, then drop the ball.";
     }
 
     void UpdateText()
     {
         if (data == null || state == State.Menu || hud == null) return;
-        var tags = new List<string>();
-        if (previewing) tags.Add("PREVIEW");
-        if (data.freeLayout) tags.Add("LIFTS");
-        if (data.Pairs > 1) tags.Add(data.crossing ? "2 BALLS · CROSS" : "2 BALLS");
-        if (data.shortOnPipe) tags.Add("REUSE PIPES");
-        if (data.HasGates) tags.Add("GATE");
-        if (data.HasGaps) tags.Add("GAP");
-        hud.SetTitle(previewing ? ThemeShop.Current.name : endless != null ? $"Endless {endless.Stage}" : $"Level {level}", $"{size}×{size} BOARD", tags);
-        hud.SetCounters(moves, data.starMoves, waits, data.starWaits);
-        string msg = ""; bool warn = false;
-        if (state == State.Ready) msg = Intro();
-        else if (state == State.Run && waitingForPipe)
+        string sub = previewing ? "THEME PREVIEW" : $"{size}×{size} BOARD";
+        hud.SetTitle(previewing ? ThemeShop.Current.name : endless != null ? $"Endless {endless.Stage}" : $"Level {level}", sub);
+        hud.SetCounters(moves, data.parMoves, data.twoStarMoves);
+        string msg = Intro(); bool warn = false;                      // the level hint stays up; waiting / retry messages replace it
+        if (state == State.Run && waitingForPipe)
             msg = data.shortOnPipe ? "Waiting for pipe: move a piece the ball has passed." : "Waiting: connect the next pipe to keep it rolling.";
         else if (state == State.Stuck) { msg = failMessage; warn = true; }
         hud.SetMessage(msg, warn);
@@ -1445,7 +1436,6 @@ public class GameManager : MonoBehaviour
     public List<BallController> DebugBalls => balls;
     public int DebugBallCount => ballCount;
     public int DebugStars => StarCount();
-    public int DebugWaits => waits;
     public bool DebugGateOpen => gatePieces.Count > 0 && gatePieces[0].GateOpen;
 
     // Puts the intended solution on the board (minus the cells in 'omit'), with an empty tray.

@@ -3,7 +3,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 
-// Endless mode, unlocked by beating the last level: Endless 1, 2, 3... forever, built with the rules of levels 40-50.
+// Endless mode, unlocked by beating the last level: Endless 1, 2, 3... forever, built with the rules of the original
+// levels 40-50 except 44 (the 50-level set is listed in LevelCurve.csv). Only those rules live here, not the levels themselves.
 // Each player has their own endless sequence, set by a random "world seed" saved with their progress
 // (PipeProgress.EndlessSeed). Closing and reopening the game gives the same levels; resetting progress picks a new
 // seed, so the whole sequence is different. No level data is stored: each level's rule set and layout are worked out
@@ -12,19 +13,32 @@ using UnityEngine;
 // a row and never two very hard ones in a row. The next stage is built on a background thread while you play.
 public class EndlessRun
 {
-    // Rule set (level number) and how often it comes up.
-    static readonly (int level, float weight)[] Pool =
+    // The original rule sets 40-50 and how often each comes up. Rule 44 (two balls whose paths cross) was taken out,
+    // so crossing paths no longer appear in the game. The other rules and weights are the original ones.
+    static readonly (int level, LevelRule rule, float weight)[] Pool =
     {
-        (40, 2f), (41, 2f), (42, 2.5f), (43, 3f), (44, 3f), (45, 2f),
-        (46, 3f), (47, 3f), (48, 2.5f), (49, 1.5f), (50, 1.5f),
+        (40, Lifts(goalAbove: true), 2f),                                    // lifts, goal above the start
+        (41, Plain(), 2f), (42, Plain(), 2.5f), (43, Plain(), 3f),           // plain 7x7
+        (45, Lifts(pairs: 2, minLifts: 1), 2f),                              // two balls on lifts
+        (46, Lifts(minCells: 14, shortBy: 1), 3f),                           // lifts + short on pipe
+        (47, Lifts(minCells: 15, gap: true), 3f),                            // lifts + gap
+        (48, Lifts(minCells: 14, gates: true), 2.5f),                        // lifts + plates & gates
+        (49, Lifts(minCells: 17, shortBy: 1, gap: true), 1.5f),              // lifts + short on pipe + gap
+        (50, Lifts(pairs: 2, minLifts: 1, minCells: 12, gates: true), 1.5f), // two balls + lifts + plates & gates
     };
     public static bool VeryHard(int level) => level == 45 || level == 49 || level == 50;
+
+    static LevelRule Plain(int pairs = 1, bool crossing = false) =>
+        new LevelRule { size = 7, pairs = pairs, crossing = crossing, rocks = 5, oneWayChance = 0.45f };
+    static LevelRule Lifts(int pairs = 1, int minLifts = 2, int minCells = 6, bool goalAbove = false, int shortBy = 0, bool gates = false, bool gap = false) =>
+        new LevelRule { size = 7, pairs = pairs, freeLayout = true, minLifts = minLifts, minPathCells = minCells,
+                        goalAboveStart = goalAbove, shortBy = shortBy, gates = gates, gap = gap, oneWayChance = 0.45f };
 
     // ---------- a player's endless sequence ----------
     static readonly List<int> ruleCache = new List<int> { -1 };   // index = endless number, for cachedSeed
     static int cachedSeed;
 
-    // The 40-50 rule set of endless number 'stage' in the sequence 'worldSeed'. Each depends on the one before it,
+    // The rule set (original level 40-50) of endless number 'stage' in the sequence 'worldSeed'. Each depends on the one before it,
     // so the sequence is walked up from 1 and cached.
     public static int RuleFor(int worldSeed, int stage)
     {
@@ -52,7 +66,7 @@ public class EndlessRun
         LevelData data = null;
         for (int k = 0; k < 20; k++)
         {
-            data = LevelGenerator.GenerateWithSeed(rule, unchecked(SeedFor(worldSeed, stage) + k * 1000003));
+            data = LevelGenerator.Build(Array.Find(Pool, p => p.level == rule).rule, unchecked(SeedFor(worldSeed, stage) + k * 1000003), rule);
             if (!data.failed) return data;
         }
         return data;
@@ -78,7 +92,7 @@ public class EndlessRun
     public int WorldSeed { get; }                 // the player's endless sequence
     public int FirstStage { get; }                // the endless number this session started on
     public int Stage { get; private set; }        // the endless number being played
-    public int RuleLevel => RuleFor(WorldSeed, Stage);   // its 40-50 rule set
+    public int RuleLevel => RuleFor(WorldSeed, Stage);   // its rule set, named by the original level number (40-50)
     public bool NextReady => next != null && next.IsCompleted;   // the next stage has finished building
 
     Task<LevelData> next;

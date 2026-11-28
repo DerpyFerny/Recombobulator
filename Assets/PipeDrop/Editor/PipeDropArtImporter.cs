@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using TMPro;
 using UnityEditor;
+using UnityEditor.U2D.Sprites;
 using UnityEngine;
 using UnityEngine.TextCore.LowLevel;
 
@@ -100,16 +101,27 @@ public static class PipeDropArtImporter
         string[] names = { "glyphSound", "glyphMusic", "glyphVibration", "hand", "glyphHint" };
         AssetDatabase.ImportAsset(path);
         var imp = (TextureImporter)AssetImporter.GetAtPath(path);
-        var metas = new List<SpriteMetaData>();
-        for (int i = 0; i < names.Length; i++)
-            metas.Add(new SpriteMetaData { name = names[i], rect = new Rect(i * Cell, 0, Cell, Cell), alignment = (int)SpriteAlignment.Center, pivot = new Vector2(0.5f, 0.5f) });
         imp.textureType = TextureImporterType.Sprite;
         imp.spriteImportMode = SpriteImportMode.Multiple;
         imp.mipmapEnabled = false; imp.alphaIsTransparency = true; imp.filterMode = FilterMode.Bilinear;
         imp.textureCompression = TextureImporterCompression.Uncompressed;
-#pragma warning disable 618
-        imp.spritesheet = metas.ToArray();
-#pragma warning restore 618
+        imp.SaveAndReimport();
+        // Slice through the sprite data provider so every sprite gets a real, stable ID. The old 'spritesheet' setter left
+        // newly added sprites with ID 0, so the skins lost them whenever the sheet was reimported (e.g. on a platform switch).
+        var factory = new SpriteDataProviderFactories(); factory.Init();
+        var data = factory.GetSpriteEditorDataProviderFromObject(imp);
+        data.InitSpriteEditorDataProvider();
+        var rects = new List<SpriteRect>();
+        var ids = new List<SpriteNameFileIdPair>();
+        for (int i = 0; i < names.Length; i++)
+        {
+            var r = new SpriteRect { name = names[i], rect = new Rect(i * Cell, 0, Cell, Cell), alignment = SpriteAlignment.Center, pivot = new Vector2(0.5f, 0.5f), spriteID = GUID.Generate() };
+            rects.Add(r);
+            ids.Add(new SpriteNameFileIdPair(r.name, r.spriteID));
+        }
+        data.SetSpriteRects(rects.ToArray());
+        data.GetDataProvider<ISpriteNameFileIdDataProvider>().SetNameFileIdPairs(ids);
+        data.Apply();
         imp.SaveAndReimport();
         var sprites = new Dictionary<string, Sprite>();
         foreach (var o in AssetDatabase.LoadAllAssetsAtPath(path)) if (o is Sprite s) sprites[s.name] = s;
@@ -150,6 +162,8 @@ public static class PipeDropArtImporter
         imp.filterMode = FilterMode.Bilinear;
         imp.textureCompression = TextureImporterCompression.Uncompressed;
         imp.maxTextureSize = 4096;
+        // shortcut: this old setter gives newly added sprites ID 0 (iconShop has it); two such sprites in one sheet lose
+        // their skin references on reimport. Before adding more sprites to a sheet, slice it like ImportGlyphs does.
 #pragma warning disable 618
         imp.spritesheet = metas.ToArray();
 #pragma warning restore 618

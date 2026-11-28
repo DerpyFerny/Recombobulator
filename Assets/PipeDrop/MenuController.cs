@@ -568,7 +568,7 @@ public class MenuController : MonoBehaviour
         var skin = UIKit.Skin;
         bool open = PipeProgress.Unlocked(level, unlockAllLevels);
         bool isCurrent = open && level == current;
-        bool two = LevelCurve.TwoBalls(LevelCurve.Source(level));
+        bool two = LevelCurve.TwoBalls(level);
         int stars = PipeProgress.Stars(level);
 
         var cell = UIKit.Rect("Level " + level, parent);
@@ -668,6 +668,13 @@ public class MenuController : MonoBehaviour
             if (themed) ThemeShop.Reload(ThemeShop.After.None);         // back to Classic
             else ShowMain();
         });
+
+        if (Ads.TestSuiteAvailable)                                     // development builds on a phone only
+        {
+            var adTest = UIKit.Chunky(card, "AdTest", "Ad test suite", Theme.Canvas, Theme.EdgeTan, Theme.Ink, 54, 15, 48);
+            UIKit.Sized(adTest, 756, 144);
+            adTest.onClick.AddListener(() => { if (!Ads.LaunchTestSuite()) UIKit.LabelOf(adTest).text = Ads.Status; });   // not ready: say why
+        }
 
         var close = UIKit.Chunky(card, "Close", "Close", Theme.Navy, Theme.NavyEdge, Theme.OnAccent, 54, 15, 54);
         UIKit.Sized(close, 756, 144);

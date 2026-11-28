@@ -8,7 +8,7 @@ using UnityEngine.UI;
 // shown instead, so the whole flow can be tested without a phone.
 public static class Ads
 {
-    // shortcut: LevelPlay sample-app test IDs; replace with your app key and ad unit IDs from the LevelPlay dashboard before release.
+    // Your LevelPlay app key and ad unit IDs (LevelPlay dashboard). An iPhone build needs your iOS app's own IDs on the first line.
 #if UNITY_IOS
     const string AppKey = "2932df185", RewardedId = "0ulgug8y3mtndy7b", InterstitialId = "cr05abeuu6h6r020";
 #else
@@ -19,7 +19,8 @@ public static class Ads
 
     static LevelPlayRewardedAd rewarded;
     static LevelPlayInterstitialAd interstitial;
-    static bool started, rewardEarned, rewardedClosed;
+    static bool started, ready, initializing, rewardEarned, rewardedClosed;
+    static float lastInitTry;
     static Action pendingReward, afterInterstitial;
     static int levelsSinceAd;
     static float lastAdTime;
@@ -32,25 +33,47 @@ public static class Ads
         if (Application.isEditor) return;
         LevelPlay.OnInitSuccess += _ =>
         {
+            initializing = false; ready = true; Status = "LevelPlay ready, loading ads";
             rewarded = new LevelPlayRewardedAd(RewardedId);
             rewarded.OnAdRewarded += (info, reward) => { rewardEarned = true; GrantReward(); };
             rewarded.OnAdClosed += info => { rewardedClosed = true; GrantReward(); rewarded.LoadAd(); };
             rewarded.OnAdDisplayFailed += (info, error) => { pendingReward = null; rewarded.LoadAd(); };
+            rewarded.OnAdLoadFailed += error => { Status = "rewarded ad failed to load: " + error; Debug.LogWarning(Status); };
+            rewarded.OnAdLoaded += info => Status = "rewarded ad loaded";
             rewarded.LoadAd();
             interstitial = new LevelPlayInterstitialAd(InterstitialId);
             interstitial.OnAdClosed += info => FinishInterstitial();
             interstitial.OnAdDisplayFailed += (info, error) => FinishInterstitial();
+            interstitial.OnAdLoadFailed += error => Debug.LogWarning("LevelPlay interstitial failed to load: " + error);
             interstitial.LoadAd();
         };
-        LevelPlay.OnInitFailed += error => Debug.LogWarning("LevelPlay init failed: " + error);
+        LevelPlay.OnInitFailed += error => { initializing = false; Status = "LevelPlay init failed: " + error; Debug.LogWarning(Status); };
+        if (Debug.isDebugBuild) LevelPlay.SetMetaData("is_test_suite", "enable");   // development builds: Settings > Ad test suite
+        TryInit();
+    }
+
+    // Starts LevelPlay, and again later if that failed (e.g. the game was opened offline): at most every 30 s, when an ad is wanted.
+    static void TryInit()
+    {
+        if (ready || initializing || Application.isEditor) return;
+        if (lastInitTry > 0f && Time.realtimeSinceStartup - lastInitTry < 30f) return;
+        initializing = true; lastInitTry = Time.realtimeSinceStartup; Status = "starting LevelPlay";
         LevelPlay.Init(AppKey);
     }
+
+    // Development builds on a phone: LevelPlay's own checker for the SDK, the ad networks and test ads.
+    public static bool TestSuiteAvailable => Debug.isDebugBuild && !Application.isEditor;
+    public static bool LaunchTestSuite() { if (ready) LevelPlay.LaunchTestSuite(); return ready; }
+
+    // What the ads are doing, in words (shown in development builds when no ad is available).
+    public static string Status { get; private set; } = "not started";
+
 
     // Shows a rewarded ad. onReward runs once the player has watched it and closed it; onUnavailable runs if no ad is loaded.
     public static void ShowRewarded(Action onReward, Action onUnavailable)
     {
         if (Application.isEditor) { Played(); FakeAd("Rewarded ad (test)", onReward); return; }
-        if (rewarded == null || !rewarded.IsAdReady()) { rewarded?.LoadAd(); onUnavailable?.Invoke(); return; }
+        if (rewarded == null || !rewarded.IsAdReady()) { TryInit(); rewarded?.LoadAd(); onUnavailable?.Invoke(); return; }
         Played();
         pendingReward = onReward; rewardEarned = false; rewardedClosed = false;
         rewarded.ShowAd();
@@ -71,7 +94,7 @@ public static class Ads
         bool due = levelsSinceAd >= LevelsBetweenAds || Time.realtimeSinceStartup - lastAdTime >= SecondsBetweenAds;
         if (!due) { then(); return; }
         if (Application.isEditor) { Played(); FakeAd("Interstitial ad (test)", then); return; }
-        if (interstitial == null || !interstitial.IsAdReady()) { interstitial?.LoadAd(); then(); return; }
+        if (interstitial == null || !interstitial.IsAdReady()) { TryInit(); interstitial?.LoadAd(); then(); return; }
         Played();
         afterInterstitial = then;
         interstitial.ShowAd();

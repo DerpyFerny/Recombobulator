@@ -56,5 +56,5 @@ MonoBehaviour:
   glyphSound: {fileID: -4945065166678600718, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
   glyphMusic: {fileID: -9174647519384715671, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
   glyphVibration: {fileID: -8548447807612799291, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
-  glyphHint: {fileID: 6303753662484346444, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
-  hand: {fileID: 0, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
+  glyphHint: {fileID: -1265790725, guid: fc64057f0033548539e40dec4a5219fb, type: 3}
+  hand: {fileID: 2012520551, guid: fc64057f0033548539e40dec4a5219fb, type: 3}

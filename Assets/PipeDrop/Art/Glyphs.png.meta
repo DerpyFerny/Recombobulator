@@ -122,9 +122,9 @@ TextureImporter:
       border: {x: 0, y: 0, z: 0, w: 0}
       outline: []
       physicsShape: []
-      tessellationDetail: -1
+      tessellationDetail: 0
       bones: []
-      spriteID: 2f3d6f45e699f5bb0800000000000000
+      spriteID: c0c67bb2ef0f4c84ca1c833980dba9a4
       internalID: -4945065166678600718
       vertices: []
       indices: 
@@ -143,9 +143,9 @@ TextureImporter:
       border: {x: 0, y: 0, z: 0, w: 0}
       outline: []
       physicsShape: []
-      tessellationDetail: -1
+      tessellationDetail: 0
       bones: []
-      spriteID: 96eb7a3c0ba1da080800000000000000
+      spriteID: 2d69bc494296a2941a95e9622aed5426
       internalID: -9174647519384715671
       vertices: []
       indices: 
@@ -164,9 +164,9 @@ TextureImporter:
       border: {x: 0, y: 0, z: 0, w: 0}
       outline: []
       physicsShape: []
-      tessellationDetail: -1
+      tessellationDetail: 0
       bones: []
-      spriteID: 5c6b546b200dd5980800000000000000
+      spriteID: ebeb49995a68bf64784d9e468d0e20b0
       internalID: -8548447807612799291
       vertices: []
       indices: 
@@ -185,10 +185,10 @@ TextureImporter:
       border: {x: 0, y: 0, z: 0, w: 0}
       outline: []
       physicsShape: []
-      tessellationDetail: -1
+      tessellationDetail: 0
       bones: []
-      spriteID: 00000000000000000800000000000000
-      internalID: 0
+      spriteID: a5179b9629efe674cb97bd6b6344a913
+      internalID: 2012520551
       vertices: []
       indices: 
       edges: []
@@ -206,10 +206,10 @@ TextureImporter:
       border: {x: 0, y: 0, z: 0, w: 0}
       outline: []
       physicsShape: []
-      tessellationDetail: -1
+      tessellationDetail: 0
       bones: []
-      spriteID: 00000000000000000800000000000000
-      internalID: 0
+      spriteID: 5245b2ae5808c604e9d60835ca3d2819
+      internalID: -1265790725
       vertices: []
       indices: 
       edges: []
@@ -225,11 +225,11 @@ TextureImporter:
     weights: []
     secondaryTextures: []
     nameFileIdTable:
-      glyphHint: 0
+      glyphHint: -1265790725
       glyphMusic: -9174647519384715671
       glyphSound: -4945065166678600718
       glyphVibration: -8548447807612799291
-      hand: 0
+      hand: 2012520551
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

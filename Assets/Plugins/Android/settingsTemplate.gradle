@@ -1,0 +1,43 @@
+pluginManagement {
+    repositories {
+        **ARTIFACTORYREPOSITORY**
+        gradlePluginPortal()
+        google()
+        mavenCentral()
+    }
+}
+
+// LevelPlay 9.6 pulls in Kotlin 2 libraries; Unity 2022's bundled R8 can't dex them (ERROR:D8: com.android.tools.r8.kotlin.H).
+// Use R8 8.5.35, the version LevelPlay validated for Unity 2022 LTS.
+buildscript {
+    repositories {
+        maven {
+            url "https://storage.googleapis.com/r8-releases/raw"
+        }
+    }
+    dependencies {
+        classpath 'com.android.tools:r8:8.5.35'
+    }
+}
+
+include ':launcher', ':unityLibrary'
+**INCLUDES**
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        **ARTIFACTORYREPOSITORY**
+        google()
+        mavenCentral()
+// Android Resolver Repos Start
+        def unityProjectPath = $/file:///**DIR_UNITYPROJECT**/$.replace("\\", "/")
+        maven {
+            url "https://maven.google.com/" // Assets/LevelPlay/Editor/IronSourceSDKDependencies.xml:12
+        }
+        mavenLocal()
+// Android Resolver Repos End
+        flatDir {
+            dirs "${project(':unityLibrary').projectDir}/libs"
+        }
+    }
+}

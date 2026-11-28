@@ -7,7 +7,7 @@ using UnityEngine.UI;
 // GameManager drives it; the board itself is world-space and is framed between TopPixels and BottomPixels.
 public class GameHud : MonoBehaviour
 {
-    const float TopBlock = 470f;      // canvas units used by the top HUD (buttons, title, tags, counters, message)
+    const float TopBlock = 510f;      // canvas units used by the top HUD (buttons, title, counters, hint card)
     const float BottomBlock = 260f;   // canvas units used by the drop button
     const float ReplayWidth = 288f;   // Figma win buttons: Replay 96 px wide, Next fills the rest (x3 canvas units)
 
@@ -16,11 +16,11 @@ public class GameHud : MonoBehaviour
     RectTransform safe;
     GameObject root;
     CanvasGroup rootGroup;
-    TextMeshProUGUI title, subtitle, message, movesValue, waitsValue;
-    RectTransform tagRow, counters, dropRt, hintRt;
-    readonly List<GameObject> tags = new List<GameObject>();
+    TextMeshProUGUI title, subtitle, message, movesValue;
+    RectTransform counters, dropRt, hintRt, hintCard;
+    Image[] hudStars;
     Button drop, hint;
-    int lastMoves = -1, lastWaits = -1;
+    int lastMoves = -1, lastStars = 3;
     string lastMessage = "";
 
     GameObject win;
@@ -28,9 +28,9 @@ public class GameHud : MonoBehaviour
     RectTransform winCard, confetti;
     CanvasGroup cardGroup, actionsGroup;
     readonly List<CanvasGroup> winRows = new List<CanvasGroup>();
-    TextMeshProUGUI winLevel, winTitle, winMovesValue, winWaitsValue;
+    TextMeshProUGUI winLevel, winTitle, winGoodLabel, winBestLabel;
     Image[] winStars;
-    Transform winMovesMarkSlot, winWaitsMarkSlot;
+    Transform winGoodMark, winBestMark;
     Button nextButton;
     bool winShown;
     int winStarCount;
@@ -74,23 +74,26 @@ public class GameHud : MonoBehaviour
         UIKit.TopCenter(subtitle.rectTransform, 146, 800, 56);
         subtitle.characterSpacing = 4;
 
-        tagRow = UIKit.TopCenter(UIKit.Rect("Tags", root.transform), 146, 1000, 60);
-        var tagLayout = tagRow.gameObject.AddComponent<HorizontalLayoutGroup>();
-        tagLayout.childAlignment = TextAnchor.MiddleCenter; tagLayout.spacing = 15;
-        tagLayout.childControlWidth = true; tagLayout.childControlHeight = false;      // use each pill's measured width
-        tagLayout.childForceExpandWidth = false; tagLayout.childForceExpandHeight = false;
-
         counters = UIKit.TopCenter(UIKit.Rect("Counters", root.transform), 228, 1000, 96);
         var cl = counters.gameObject.AddComponent<HorizontalLayoutGroup>();
         cl.childAlignment = TextAnchor.UpperCenter; cl.spacing = 24;
         cl.childControlWidth = true; cl.childControlHeight = false;                    // use each pill's measured width
         cl.childForceExpandWidth = false; cl.childForceExpandHeight = false;
         movesValue = Counter(counters, "MOVES", skin.iconMoves);
-        waitsValue = Counter(counters, "WAITS", skin.iconWaits);
+        hudStars = StarsPill(counters);
 
-        message = UIKit.Text(root.transform, "", skin.body, 40, Theme.Muted);
-        UIKit.TopCenter(message.rectTransform, 350, 960, 110);
-        message.alignment = TextAlignmentOptions.Top;
+        // The level hint, highlighted: a card with a lightbulb under the counters (also shows waiting and retry messages).
+        hintCard = UIKit.TopCenter(UIKit.Rect("HintCard", root.transform), 348, 984, 120);
+        var cardEdge = UIKit.Shape(hintCard, "edge", Theme.EdgeTan, 42);
+        UIKit.Stretch(cardEdge.rectTransform); cardEdge.rectTransform.offsetMin = cardEdge.rectTransform.offsetMax = new Vector2(0, -9);
+        UIKit.Stretch(UIKit.Shape(hintCard, "face", Theme.Card, 42).rectTransform);
+        var bulbIcon = UIKit.Picture(hintCard, "bulb", skin.glyphHint, 66);
+        UIKit.Place(bulbIcon.rectTransform, new Vector2(0, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(78, 0), bulbIcon.rectTransform.sizeDelta);
+        bulbIcon.color = Theme.Orange;
+        message = UIKit.Text(hintCard, "", skin.bodyBold, 40, Theme.Ink, TextAlignmentOptions.MidlineLeft);
+        UIKit.Stretch(message.rectTransform); message.rectTransform.offsetMin = new Vector2(138, 6); message.rectTransform.offsetMax = new Vector2(-36, -6);
+        message.enableAutoSizing = true; message.fontSizeMin = 30; message.fontSizeMax = 40;
+        hintCard.gameObject.SetActive(false);
 
         // --- drop button ---
         drop = UIKit.Chunky(root.transform, "Drop", "Drop ball", Theme.Orange, Theme.OrangeEdge, Theme.OnAccent, 54, 15, 66);
@@ -125,6 +128,15 @@ public class GameHud : MonoBehaviour
         val.enableWordWrapping = false;
         val.rectTransform.sizeDelta = new Vector2(0, 96);
         return val;
+    }
+
+    // Three small stars: how many you would still get if you finished now.
+    Image[] StarsPill(Transform parent)
+    {
+        var pill = UIKit.Pill(parent, "Stars", Theme.Card, Theme.EdgeTan, 96, 9, 30, 30, 6);
+        var s = new Image[3];
+        for (int i = 0; i < 3; i++) s[i] = UIKit.Sized(UIKit.Picture(pill, "star" + i, UIKit.Skin.starOn, 48), 60, 64);
+        return s;
     }
 
     void BuildWin(UISkin skin)
@@ -163,9 +175,9 @@ public class GameHud : MonoBehaviour
         UIKit.Sized(stats, 792, 3 * 120 + 2 * 24);
         var vl = stats.gameObject.AddComponent<VerticalLayoutGroup>();
         vl.spacing = 24; vl.childControlWidth = true; vl.childControlHeight = false; vl.childForceExpandWidth = true; vl.childForceExpandHeight = false;
-        StatRow(stats, "Reached the goal", out _, out _);
-        StatRow(stats, "Moves", out winMovesValue, out winMovesMarkSlot);
-        StatRow(stats, "No waiting", out winWaitsValue, out winWaitsMarkSlot);
+        StatRow(stats, "Reached the goal", out _);
+        winGoodLabel = StatRow(stats, "", out winGoodMark);
+        winBestLabel = StatRow(stats, "", out winBestMark);
 
         var actions = UIKit.Rect("Actions", cardRoot);
         UIKit.Sized(actions, 792, 168);
@@ -184,10 +196,10 @@ public class GameHud : MonoBehaviour
         win.SetActive(false);
     }
 
-    void StatRow(Transform parent, string label, out TextMeshProUGUI value, out Transform markSlot)
+    TextMeshProUGUI StatRow(Transform parent, string label, out Transform markSlot)
     {
         var skin = UIKit.Skin;
-        var row = UIKit.Rect("Stat " + label, parent);
+        var row = UIKit.Rect("Stat " + winRows.Count, parent);
         row.sizeDelta = new Vector2(792, 120);
         winRows.Add(row.gameObject.AddComponent<CanvasGroup>());
         var bg = UIKit.Shape(row, "bg", Theme.Canvas, 36); UIKit.Stretch(bg.rectTransform);
@@ -198,12 +210,11 @@ public class GameHud : MonoBehaviour
         var l = UIKit.Text(row, label, skin.body, 42, Theme.Ink, TextAlignmentOptions.MidlineLeft);
         l.rectTransform.sizeDelta = new Vector2(0, 120);
         l.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
-        value = UIKit.Text(row, "", skin.bodyBlack, 39, Theme.Ink, TextAlignmentOptions.MidlineRight);
-        value.enableWordWrapping = false; value.rectTransform.sizeDelta = new Vector2(0, 120);
         var slot = UIKit.Rect("mark", row);
         UIKit.Sized(slot, 66, 66);
         markSlot = slot;
         UIKit.Mark(slot, true, 66);
+        return l;
     }
 
     static void SetMark(Transform slot, bool ok)
@@ -246,52 +257,34 @@ public class GameHud : MonoBehaviour
 
     public Vector2 DropScreen() => RectTransformUtility.WorldToScreenPoint(UiCam, dropRt.TransformPoint(dropRt.rect.center));
 
-    public void SetTitle(string text, string sub, List<string> tagTexts)
+    public void SetTitle(string text, string sub)
     {
         title.text = text;
-        foreach (var t in tags) Destroy(t);
-        tags.Clear();
-        bool hasTags = tagTexts != null && tagTexts.Count > 0;
-        subtitle.gameObject.SetActive(!hasTags);
         subtitle.text = sub;
-        if (!hasTags) return;
-        foreach (var label in tagTexts)
-        {
-            var pill = UIKit.Pill(tagRow, label, TagColor(label), Color.clear, 60, 0, 27, 27, 0);
-            var t = UIKit.Text(pill, label, UIKit.Skin.bodyBlack, 30, Theme.OnAccent);
-            t.enableWordWrapping = false; t.characterSpacing = 3; t.rectTransform.sizeDelta = new Vector2(0, 60);
-            tags.Add(pill.gameObject);
-        }
     }
 
-    static Color TagColor(string label)
+    // Moves against the 3-star count, and the stars still in reach. Each bumps (M3) when it changes.
+    public void SetCounters(int moves, int best, int good)
     {
-        if (label.Contains("REUSE")) return Theme.Orange;
-        if (label.Contains("GAP")) return Theme.Green;
-        if (label.Contains("LIFT")) return UIKit.Purple;
-        return Theme.Navy;
-    }
-
-    // Counter values; a counter bumps (M3) when its value goes up.
-    public void SetCounters(int moves, int movesLimit, int waits, int waitsLimit)
-    {
-        movesValue.text = moves <= movesLimit ? $"{moves}/{movesLimit}" : $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.Orange)}>{moves}/{movesLimit}</color>";
-        waitsValue.text = waits <= waitsLimit ? $"{waits}/{waitsLimit}" : $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.Orange)}>{waits}/{waitsLimit}</color>";
+        movesValue.text = moves <= best ? $"{moves}/{best}" : $"<color=#{ColorUtility.ToHtmlStringRGB(Theme.Orange)}>{moves}/{best}</color>";
+        int stars = LevelCurve.Stars(moves, best, good);
+        for (int i = 0; i < 3; i++) hudStars[i].sprite = i < stars ? UIKit.Skin.starOn : UIKit.Skin.starOff;
         if (lastMoves >= 0 && moves > lastMoves) Tween.Bump(movesValue.transform.parent, 1.15f, 0.4f);
-        if (lastWaits >= 0 && waits > lastWaits) Tween.Bump(waitsValue.transform.parent, 1.15f, 0.4f);
-        lastMoves = moves; lastWaits = waits;
+        if (lastMoves >= 0 && stars < lastStars) Tween.Bump(hudStars[0].transform.parent, 1.15f, 0.4f);
+        lastMoves = moves; lastStars = stars;
     }
 
-    // Status line; a new warning shakes it.
+    // The highlighted hint card under the counters, hidden when there is nothing to say. A new warning shakes it.
     public void SetMessage(string text, bool warn)
     {
         text ??= "";
         bool changed = text != lastMessage;
         lastMessage = text;
+        hintCard.gameObject.SetActive(text.Length > 0);
         message.text = text;
-        message.color = warn ? Theme.Red : Theme.Muted;
+        message.color = warn ? Theme.Red : Theme.Ink;
         if (!changed) return;
-        if (warn) Shake(message.rectTransform, 18f);
+        if (warn) Shake(hintCard, 18f);
         else if (text.Length > 0) Tween.Fade(message, 0f, 1f, 0.25f, Ease.OutCubic);
     }
 
@@ -305,7 +298,7 @@ public class GameHud : MonoBehaviour
     // Level intro (M5): the header drops in, the counters pop and the Drop button slides up.
     public void PlayIntro(bool full)
     {
-        lastMoves = lastWaits = -1;
+        lastMoves = -1; lastStars = 3;
         if (!full) return;
         Tween.Fade(rootGroup, 0f, 1f, 0.25f, Ease.OutCubic);
         var tr = title.rectTransform;
@@ -316,20 +309,17 @@ public class GameHud : MonoBehaviour
         Tween.Anchored(hintRt, new Vector2(HintRest.x, -260), HintRest, 0.5f, Ease.OutBack, 0.4f);
     }
 
-    // caption: small line above the title ("LEVEL 12" or the endless run); nextLabel: text on the Next button.
-    public void ShowWin(string caption, string heading, int stars, int moves, int movesLimit, int waits, int waitsLimit, string nextLabel)
+    // caption: small line above the title ("LEVEL 12" or the endless run); best / good: move counts for 3 / 2 stars.
+    public void ShowWin(string caption, string heading, int stars, int moves, int best, int good, string nextLabel)
     {
         var skin = UIKit.Skin;
-        winLevel.text = caption;
+        winLevel.text = $"{caption} · {moves} {(moves == 1 ? "MOVE" : "MOVES")}";
         winTitle.text = heading;
         for (int i = 0; i < 3; i++) winStars[i].sprite = i < stars ? skin.starOn : skin.starOff;
-        bool movesOk = moves <= movesLimit, waitsOk = waits <= waitsLimit;
-        winMovesValue.text = $"{moves} / {movesLimit}";
-        winMovesValue.color = movesOk ? Theme.Ink : Theme.Orange;
-        winWaitsValue.text = $"{waits} / {waitsLimit}";
-        winWaitsValue.color = waitsOk ? Theme.Ink : Theme.Orange;
-        SetMark(winMovesMarkSlot, movesOk);
-        SetMark(winWaitsMarkSlot, waitsOk);
+        winGoodLabel.text = $"Within {good} moves";             // the rows match the stars: goal, 2nd, 3rd
+        winBestLabel.text = $"Perfect: {best} moves";
+        SetMark(winGoodMark, moves <= good);
+        SetMark(winBestMark, moves <= best);
         UIKit.LabelOf(nextButton).text = nextLabel;
         win.transform.SetAsLastSibling();
         if (winShown) return;

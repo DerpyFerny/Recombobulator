@@ -36,7 +36,7 @@ public class LevelData
     public List<(Vector2Int cell, PieceData data)> solutionPieces =
         new List<(Vector2Int, PieceData)>();                // the intended solution (tests / hints)
 
-    // ---- mechanics (levels 20-35) ----
+    // ---- mechanics ----
     public bool shortOnPipe;                  // tray is short: empty cells hold the ball, reuse pieces it has passed
     public int shortBy;
     public List<(Vector2Int from, Vector2Int to)> recycle = new List<(Vector2Int, Vector2Int)>(); // intended reuse moves
@@ -47,79 +47,76 @@ public class LevelData
     public bool HasGates => gates.Count > 0;
     public bool HasGaps => gaps.Count > 0;
 
-    public int parMoves;              // fewest moves a perfect solve needs: one per piece of the solution
-    public int starMoves;             // finish in this many moves or fewer for the move star
-    public int starWaits;             // third star: the ball may wait at most this many times (0, or the pieces a short-on-pipe level is missing)
+    public int parMoves;              // fewest moves that build the solution (LevelGenerator.OptimalMoves): 3 stars
+    public int twoStarMoves;          // finish within this many moves for 2 stars
 }
 
-// The difficulty curve. The game ships 10 demo levels; each one is a layout picked from the original 50-level set,
-// whose rules (below, by source level number) still build those layouts and the Endless stages (rules 40-50).
+// Everything the generator needs to build one level. The same rule and seed always build the same layout.
+public class LevelRule
+{
+    public int seed;
+    public int size;                    // the board is size x size
+    public int pairs = 1;               // coloured balls, each with its own goal
+    public bool crossing;               // two balls whose paths must cross (needs a cross piece)
+    public int rocks;                   // blocked cells wanted (fewer if the board gets too cramped)
+    public float oneWayChance;          // chance each single straight on the path becomes one-way
+    public int shortBy;                 // short on pipe: pieces the tray is missing (reuse ones the ball has passed)
+    public bool gates;                  // a grey ball, a pressure plate, and a gate the plate opens
+    public bool gap;                    // a pit the ball is boosted over
+    public bool freeLayout;             // lift level: start and goal anywhere, lift pipes carry the ball up
+    public int minLifts = 2;            // lift levels: upward steps the path must contain
+    public bool goalAboveStart;         // lift levels: the goal sits higher than the start
+    public int minPathCells = 6;        // lift levels: shortest allowed path
+    public int twoStarExtra = 1;        // moves over the best that still earn 2 stars (more on early levels)
+    public (int ball, int goal, Sides goalSide, Vector2Int[] path)? handMade;   // tiny boards: ball column, goal column, goal side, path
+
+    public string Mechanics
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (shortBy > 0) parts.Add("short on pipe");
+            if (gates) parts.Add("plates & gates");
+            if (gap) parts.Add("gap");
+            if (freeLayout) parts.Add("lifts + start/goal anywhere");
+            return string.Join(" + ", parts);
+        }
+    }
+}
+
+// The 10 demo levels, in order. Each was picked from the original 50-level set and keeps that level's seed and rules,
+// so its layout is exactly the one that was tested. All 50 originals (seeds, rules, stats) are in LevelCurve.csv.
 public static class LevelCurve
 {
-    public const int LevelCount = 10;   // levels the player sees
-    public const int RuleCount = 50;    // the original curve the generator still understands
+    public const int LevelCount = 10;
 
-    // Demo level -> source level. One new mechanic per level, combined in the finale:
-    //   1 basics (tutorial)  2 corners  3 one-way pipe  4 rocks + pre-placed pieces  5 two balls
-    //   6 short on pipe  7 plates & gates  8 gap + booster  9 lifts  10 lifts + plates & gates
-    static readonly int[] DemoSource = { 1, 2, 7, 13, 10, 22, 27, 32, 40, 48 };
-    public static int Source(int level) => DemoSource[Mathf.Clamp(level, 1, LevelCount) - 1];
+    // One-way chances are the exact float values the original curve produced (0.08 + 0.01 x old level number).
+    // twoStarExtra: moves over the best that still earn 2 stars, 3 on the first levels down to 1 on the last ones.
+    static readonly LevelRule[] Levels =
+    {
+        new LevelRule { seed = 7132, size = 3, twoStarExtra = 3 },                                     // 1 basics (tutorial)    old 1
+        new LevelRule { seed = 7263, size = 3, twoStarExtra = 3,                                       // 2 corners              old 2
+                        handMade = (2, 0, Sides.N, new[] { new Vector2Int(2, 1), new Vector2Int(1, 1), new Vector2Int(0, 1) }) },
+        new LevelRule { seed = 7918, size = 4, rocks = 1, oneWayChance = 0.149999991f, twoStarExtra = 3 },              // 3 one-way pipe         old 7
+        new LevelRule { seed = 8704, size = 5, rocks = 2, oneWayChance = 0.21f, twoStarExtra = 2 },                     // 4 rocks + pre-placed   old 13
+        new LevelRule { seed = 8311, size = 5, pairs = 2, rocks = 1, oneWayChance = 0.179999992f, twoStarExtra = 2 },   // 5 two balls            old 10
+        new LevelRule { seed = 9883, size = 6, rocks = 4, oneWayChance = 0.299999982f, shortBy = 1, twoStarExtra = 2 }, // 6 short on pipe        old 22
+        new LevelRule { seed = 10538, size = 7, rocks = 5, oneWayChance = 0.35f, gates = true, twoStarExtra = 2 },      // 7 plates & gates       old 27
+        new LevelRule { seed = 11193, size = 7, rocks = 5, oneWayChance = 0.399999976f, gap = true },  // 8 gap + booster        old 32
+        new LevelRule { seed = 12896, size = 7, freeLayout = true, goalAboveStart = true, oneWayChance = 0.45f },        // 9 lifts   old 40
+        new LevelRule { seed = 13289, size = 7, freeLayout = true, gates = true, minPathCells = 14, oneWayChance = 0.45f }, // 10 lifts + plates & gates   old 48
+    };
 
-    // Late-game order (see LevelGenerator.SeedOverride for where each layout came from):
-    //   40 lifts, goal above the start   41-43 plain 7x7   44 two balls crossing   45 two balls on lifts
-    //   46-50 combos: lifts + short on pipe, lifts + gap, lifts + gates, lifts + gap + short on pipe,
-    //   and the finale: two balls + lifts + gates.
-    public static bool TwoBalls(int level) => (level % 10 == 0 && level < 40) || level == 44 || level == 45 || level == 50;
-    public static bool Crossing(int level) => level == 30 || level == 44;          // the two paths must cross
-    public static int Size(int level) => level <= 3 ? 3 : level <= 8 ? 4 : level <= 14 ? 5 : level <= 22 ? 6 : 7;
-    public static int Rocks(int level, int n) => level < 6 ? 0 : Mathf.Min(n - 2, 1 + (level - 6) / 5);
-    public static float OneWayChance(int level) => level < 3 ? 0f : Mathf.Min(0.45f, 0.08f + 0.01f * level);
+    public static LevelRule Rule(int level) => Levels[Mathf.Clamp(level, 1, LevelCount) - 1];
+    public static bool TwoBalls(int level) => Rule(level).pairs == 2;
+
+    // Stars for finishing in 'moves': 3 = the fewest possible ('best'), 2 = within 'good' (best + the level's extra), 1 = any finish.
+    public static int Stars(int moves, int best, int good) => moves <= best ? 3 : moves <= good ? 2 : 1;
+
     public static int Spares(int n) => n <= 4 ? 2 : n == 5 ? 1 : 0;
     public static float PrefillFraction(int n) => n <= 4 ? 0f : n == 5 ? 0.25f : n == 6 ? 0.4f : 0.5f;
-    public static int MoveSlack(int level) => Mathf.Max(0, 6 - level / 6);          // extra moves allowed for the move star
-    // Third star: the ball must not wait for a pipe (short-on-pipe levels allow one wait per missing piece).
-
-    // Mechanics: 20-24 short on pipe, 25-29 plates & gates, 30-33 gaps, 34-35 combined, 46-50 combined with lifts.
-    public static int ShortBy(int level)
-    {
-        switch (level)
-        {
-            case 20: case 21: case 22: case 35: case 46: case 49: return 1;
-            case 23: case 24: case 34: return 2;
-            default: return 0;
-        }
-    }
-    public static bool Gates(int level) => (level >= 25 && level <= 29) || level == 35 || level == 48 || level == 50;
-    public static bool Gap(int level) => (level >= 30 && level <= 35) || level == 47 || level == 49;
-
-    // Lift pipes: 40 and 45-50 put the start and goal anywhere; every climb is made of lift pipes.
-    public static bool FreeLayout(int level) => level == 40 || (level >= 45 && level <= 50);
-    public static int MinLifts(int level) => level == 45 || level == 50 ? 1 : 2;   // upward steps each path must contain
-    public static bool GoalAboveStart(int level) => level == 40;
-    // Shortest allowed path per ball on lift levels: the combo levels are long so they ramp up from level 45.
-    public static int MinPathCells(int level)
-    {
-        switch (level)
-        {
-            case 46: return 14;
-            case 47: return 15;
-            case 48: return 14;          // plus the grey ball's own path
-            case 49: return 17;
-            case 50: return 12;          // each of the two balls, plus the grey ball's path
-            default: return 6;
-        }
-    }
-
-    public static string Mechanics(int level)
-    {
-        var parts = new List<string>();
-        if (ShortBy(level) > 0) parts.Add("short on pipe");
-        if (Gates(level)) parts.Add("plates & gates");
-        if (Gap(level)) parts.Add("gap");
-        if (FreeLayout(level)) parts.Add("lifts + start/goal anywhere");
-        return parts.Count == 0 ? "" : string.Join(" + ", parts);
-    }
 }
+
 
 public static class LevelGenerator
 {
@@ -133,55 +130,22 @@ public static class LevelGenerator
         new[] { N | E | S | W }                               // cross
     };
 
-    // ---------- the fixed level set ----------
-    // Every level is fixed: level N always produces exactly the same layout on every device.
-    // Most levels come from their default seed. A level that turned out too close to its neighbour gets a
-    // hand-picked seed below, and the smallest boards (3x3 has room for only two path shapes) are drawn by hand.
-    static readonly Dictionary<int, int> SeedOverride = new Dictionary<int, int>
+    // ---------- building a level ----------
+    // A level is fully set by its rule and seed: the same pair builds exactly the same layout on every device.
+    public static LevelData Generate(int level) => Build(LevelCurve.Rule(level), LevelCurve.Rule(level).seed, level);
+
+    // Builds 'rule' with 'seed'. Endless passes its own rules (EndlessRun.Pool) and seeds. 'level' is only recorded.
+    public static LevelData Build(LevelRule rule, int seed, int level)
     {
-        { 5, 47251 },     // slide two across, then drop   (was the same layout as level 4)
-        { 6, 79058 },     // drop, then slide two across   (was level 4 moved one column)
-        { 24, 1324699 },  // winds right instead of left   (was nearly level 23)
-        { 29, 755186 },   // new routes for the ball and the grey ball (was nearly level 28)
-        // Late-game reorder: these levels keep the exact layouts they had under their old numbers.
-        { 40, 7001 + 45 * 131 },  // old 45: lifts, goal above the start
-        { 41, 7001 + 47 * 131 },  // old 47 \
-        { 42, 7001 + 49 * 131 },  // old 49  | four plain 7x7 levels picked at random from old 46-50,
-        { 43, 7001 + 48 * 131 },  // old 48  | sorted easiest to hardest
-        { 44, 7001 + 50 * 131 },  // old 50 /  (two balls, crossing)
-        { 45, 7001 + 40 * 131 },  // old 40: two balls on lifts
-        { 50, 13590 },            // first shortcut-free finale from this seed, so the level opens without a long search
-    };
-
-    // Hand-made layouts: ball column, goal column, the side the goal opens on, and the path cells in order.
-    static readonly Dictionary<int, (int ball, int goal, Sides goalSide, Vector2Int[] path)> HandMade =
-        new Dictionary<int, (int, int, Sides, Vector2Int[])>
-    {
-        // level 2: two steps across, the first straight piece
-        { 2, (2, 0, Sides.N, new[] { new Vector2Int(2, 1), new Vector2Int(1, 1), new Vector2Int(0, 1) }) },
-        // level 3: drop down the side and roll into a goal that opens sideways
-        { 3, (2, 0, Sides.E, new[] { new Vector2Int(2, 1), new Vector2Int(2, 2), new Vector2Int(1, 2) }) },
-    };
-
-    public static int DefaultSeed(int level) => 7001 + level * 131;
-    public static int Seed(int level) => SeedOverride.TryGetValue(level, out var s) ? s : DefaultSeed(level);
-
-    // Demo level N (1-10) is the layout of its source level in the original 50-level set.
-    public static LevelData Generate(int level) { int src = LevelCurve.Source(level); return GenerateWithSeed(src, Seed(src)); }
-
-    // Mechanic levels use extra random numbers; every other level draws exactly the same numbers as before.
-    public static LevelData GenerateWithSeed(int level, int seed)
-    {
-        level = Mathf.Clamp(level, 1, LevelCurve.RuleCount);
         var rng = new LevelRng(seed);
-        if (LevelCurve.FreeLayout(level)) return GenerateFree(level, rng);
-        int n = LevelCurve.Size(level);
-        int pairs = LevelCurve.TwoBalls(level) ? 2 : 1;
-        bool crossing = LevelCurve.Crossing(level);
-        int wantRocks = LevelCurve.Rocks(level, n);
-        int shortBy = LevelCurve.ShortBy(level);
-        bool gates = LevelCurve.Gates(level);
-        bool gap = LevelCurve.Gap(level);
+        if (rule.freeLayout) return GenerateFree(rule, level, rng);
+        int n = rule.size;
+        int pairs = rule.pairs;
+        bool crossing = rule.crossing;
+        int wantRocks = rule.rocks;
+        int shortBy = rule.shortBy;
+        bool gates = rule.gates;
+        bool gap = rule.gap;
 
         var a = new int[pairs];
         var b = new int[pairs];
@@ -195,8 +159,9 @@ public static class LevelGenerator
         List<(Vector2Int from, Vector2Int to)> recycle = new List<(Vector2Int, Vector2Int)>();
         bool built = false;
         Sides goalSide = Sides.N;
-        if (HandMade.TryGetValue(level, out var hand) && pairs == 1 && !gates && shortBy == 0 && !gap)
+        if (rule.handMade != null && pairs == 1 && !gates && shortBy == 0 && !gap)
         {
+            var hand = rule.handMade.Value;
             a[0] = hand.ball; b[0] = hand.goal; goalSide = hand.goalSide;
             paths.Add(new List<Vector2Int>(hand.path));
             built = true;
@@ -259,7 +224,7 @@ public static class LevelGenerator
             Sides open = masks[p];
             bool isBooster = boosterCells.Contains(p);
             bool oneWay = owners[p] == 1 && SideUtil.IsStraight(open) && !isBooster && !noOneWay.Contains(p)
-                          && rng.NextDouble() < LevelCurve.OneWayChance(level);
+                          && rng.NextDouble() < rule.oneWayChance;
             var piece = new PieceData { open = open, oneWay = (oneWay || isBooster) ? outs[p] : Sides.None, booster = isBooster };
             data.solutionPieces.Add((p, piece));
         }
@@ -325,23 +290,22 @@ public static class LevelGenerator
         }
         data.ballCells = new Vector2Int[pairs]; data.goalCells = new Vector2Int[pairs]; data.goalOpen = new Sides[pairs];
         for (int i = 0; i < pairs; i++) { data.ballCells[i] = new Vector2Int(a[i], 0); data.goalCells[i] = new Vector2Int(b[i], n - 1); data.goalOpen[i] = i == 0 ? goalSide : Sides.N; }
-        data.parMoves = order.Count;                              // every solution piece needs at least one move
-        data.starMoves = data.parMoves + LevelCurve.MoveSlack(level);
-        data.starWaits = recycle.Count;                           // only short-on-pipe levels force the ball to wait
+        data.parMoves = OptimalMoves(data);
+        data.twoStarMoves = data.parMoves + rule.twoStarExtra;
         return data;
     }
 
-    // ---------- free layout (levels 40, 45-50): start and goal anywhere, lift pipes carry the ball up ----------
-    // Levels 46-50 add the earlier mechanics on top (short on pipe, gaps, plates & gates). Random numbers for a
-    // mechanic are only drawn when the level has it, so the plain lift levels keep exactly the same layouts.
+    // ---------- free layout (lift levels): start and goal anywhere, lift pipes carry the ball up ----------
+    // A lift rule can add the earlier mechanics on top (short on pipe, gaps, plates & gates). Random numbers for a
+    // mechanic are only drawn when the rule has it, so the plain lift layouts stay exactly the same.
     // A combo layout is thrown away and rebuilt if the player could skip its mechanics with a shortcut.
-    static LevelData GenerateFree(int level, LevelRng rng)
+    static LevelData GenerateFree(LevelRule rule, int level, LevelRng rng)
     {
-        bool combo = LevelCurve.ShortBy(level) > 0 || LevelCurve.Gates(level) || LevelCurve.Gap(level);
+        bool combo = rule.shortBy > 0 || rule.gates || rule.gap;
         LevelData data = null;
         for (int round = 0; round < 300; round++)
         {
-            data = GenerateFreeOnce(level, rng);
+            data = GenerateFreeOnce(rule, level, rng);
             if (data.failed) continue;                       // no layout found this round: try again
             if (!combo) return data;
             bool solvable = data.solutionPieces.Count > 0;
@@ -434,16 +398,16 @@ public static class LevelGenerator
         return Walk(d.ballCells[ball] + new Vector2Int(0, 1), Sides.N);
     }
 
-    static LevelData GenerateFreeOnce(int level, LevelRng rng)
+    static LevelData GenerateFreeOnce(LevelRule rule, int level, LevelRng rng)
     {
-        int n = LevelCurve.Size(level);
-        int pairs = LevelCurve.TwoBalls(level) ? 2 : 1;
-        int minLifts = LevelCurve.MinLifts(level);
-        bool goalAbove = LevelCurve.GoalAboveStart(level);
-        int minCells = LevelCurve.MinPathCells(level);
-        int shortBy = LevelCurve.ShortBy(level);
-        bool gates = LevelCurve.Gates(level);
-        bool gap = LevelCurve.Gap(level);
+        int n = rule.size;
+        int pairs = rule.pairs;
+        int minLifts = rule.minLifts;
+        bool goalAbove = rule.goalAboveStart;
+        int minCells = rule.minPathCells;
+        int shortBy = rule.shortBy;
+        bool gates = rule.gates;
+        bool gap = rule.gap;
         int wantRocks = pairs == 2 ? 2 : 3;
         Sides[] dirs = { N, E, S, W };
         var starts = new Vector2Int[pairs];
@@ -531,7 +495,7 @@ public static class LevelGenerator
                 bool isBooster = p == mech.booster;
                 bool lift = !isBooster && (outSide == N || inSide == S);  // the ball moves upward here: powered pipe
                 bool oneWay = !lift && !isBooster && !noOneWay.Contains(p) && SideUtil.IsStraight(open)
-                              && rng.NextDouble() < LevelCurve.OneWayChance(level);
+                              && rng.NextDouble() < rule.oneWayChance;
                 data.solutionPieces.Add((p, new PieceData { open = open, lift = lift, booster = isBooster,
                                                             oneWay = (lift || oneWay || isBooster) ? outSide : Sides.None }));
                 order.Add(p);
@@ -542,7 +506,7 @@ public static class LevelGenerator
             var p = mech.weightPath[k];
             FreeSides(mech.weightPath, k, new Vector2Int(mech.weightCol, 0), mech.plate, out var inSide, out var outSide);
             Sides open = inSide | outSide;
-            bool oneWay = SideUtil.IsStraight(open) && rng.NextDouble() < LevelCurve.OneWayChance(level);
+            bool oneWay = SideUtil.IsStraight(open) && rng.NextDouble() < rule.oneWayChance;
             data.solutionPieces.Add((p, new PieceData { open = open, oneWay = oneWay ? outSide : Sides.None }));
             order.Add(p);
         }
@@ -594,9 +558,8 @@ public static class LevelGenerator
             data.plates.Add(mech.plate);
             data.gates.Add(mech.gate);
         }
-        data.parMoves = order.Count;
-        data.starMoves = data.parMoves + LevelCurve.MoveSlack(level);
-        data.starWaits = mech.recycle.Count;
+        data.parMoves = OptimalMoves(data);
+        data.twoStarMoves = data.parMoves + rule.twoStarExtra;
         return data;
     }
 
@@ -982,18 +945,64 @@ public static class LevelGenerator
         }
     }
 
+    // Fewest moves that build the intended solution. Every solution cell needs a piece moved into it, except:
+    // a pre-placed piece already standing on a cell of its own shape needs no move, and pre-placed pieces that sit on
+    // each other's cells are fixed by swapping (a ring of k such pieces takes k-1 swaps). So the count is
+    // cells - (most rings that can be formed). Each reused piece on a short-on-pipe level adds one move.
+    public static int OptimalMoves(LevelData d)
+    {
+        var reused = new HashSet<Vector2Int>();
+        foreach (var rc in d.recycle) reused.Add(rc.to);
+        var need = new Dictionary<Vector2Int, PieceData>();
+        foreach (var sp in d.solutionPieces) if (!reused.Contains(sp.cell)) need[sp.cell] = sp.data;
+        var onCells = new List<(Vector2Int at, PieceData piece)>();
+        foreach (var pf in d.prefilled) if (need.ContainsKey(pf.cell)) onCells.Add(pf);
+        int k = onCells.Count;
+        var fits = new bool[k, k];                         // piece i can go to the cell piece j stands on
+        for (int i = 0; i < k; i++)
+            for (int j = 0; j < k; j++) fits[i, j] = onCells[i].piece.SameShape(need[onCells[j].at]);
+        return need.Count - MostRings(fits, k, new bool[k], 0) + d.recycle.Count;
+    }
+
+    // Largest number of separate rings (cycles, a ring of one included) among the unused pieces from index 'from' up.
+    static int MostRings(bool[,] fits, int k, bool[] used, int from)
+    {
+        while (from < k && used[from]) from++;
+        if (from >= k) return 0;
+        used[from] = true;
+        int best = MostRings(fits, k, used, from + 1);                 // 'from' joins no ring
+        best = Mathf.Max(best, RingsThrough(fits, k, used, from, from));
+        used[from] = false;
+        return best;
+    }
+
+    // Extends a ring that starts at 'start' and has reached 'at'; closes it when 'at' fits back into 'start'.
+    static int RingsThrough(bool[,] fits, int k, bool[] used, int start, int at)
+    {
+        int best = int.MinValue;
+        if (fits[at, start]) best = 1 + MostRings(fits, k, used, start + 1);
+        for (int next = start + 1; next < k; next++)
+        {
+            if (used[next] || !fits[at, next]) continue;
+            used[next] = true;
+            best = Mathf.Max(best, RingsThrough(fits, k, used, start, next));
+            used[next] = false;
+        }
+        return best;
+    }
+
     // One row per level, for looking at the whole curve in a spreadsheet.
     public static string CurveCsv()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("level,board,balls,paths_cross,mechanics,solution_pieces,pre_placed,spares,tray_at_start,short_by,rocks,gaps,gates,one_way_pieces,move_star_limit,wait_star_limit");
+        sb.AppendLine("level,board,balls,paths_cross,mechanics,solution_pieces,pre_placed,spares,tray_at_start,short_by,rocks,gaps,gates,one_way_pieces,optimal_moves,two_star_moves");
         for (int level = 1; level <= LevelCurve.LevelCount; level++)
         {
             var d = Generate(level);
             int oneWays = 0;
             foreach (var sp in d.solutionPieces) if (sp.data.oneWay != Sides.None && !sp.data.booster && !sp.data.lift) oneWays++;
             int spares = d.tray.Count + d.prefilled.Count + d.shortBy - d.solutionPieces.Count;
-            sb.AppendLine($"{level},{d.size}x{d.size},{d.Pairs},{(d.crossing ? "yes" : "no")},{LevelCurve.Mechanics(LevelCurve.Source(level))},{d.solutionPieces.Count},{d.prefilled.Count},{spares},{d.tray.Count},{d.shortBy},{d.rocks.Count},{d.gaps.Count},{d.gates.Count},{oneWays},{d.starMoves},{d.starWaits}");
+            sb.AppendLine($"{level},{d.size}x{d.size},{d.Pairs},{(d.crossing ? "yes" : "no")},{LevelCurve.Rule(level).Mechanics},{d.solutionPieces.Count},{d.prefilled.Count},{spares},{d.tray.Count},{d.shortBy},{d.rocks.Count},{d.gaps.Count},{d.gates.Count},{oneWays},{d.parMoves},{d.twoStarMoves}");
         }
         return sb.ToString();
     }
