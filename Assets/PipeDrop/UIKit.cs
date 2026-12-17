@@ -255,7 +255,8 @@ public class FitToParent : MonoBehaviour
         var parent = transform.parent as RectTransform;
         if (parent == null) return;
         var size = parent.rect.size;
-        float s = Mathf.Min(1f, size.x / designSize.x, size.y / designSize.y);
-        transform.localScale = new Vector3(s, s, 1f);
+        float s = Mathf.Min(1f, Mathf.Min(size.x / designSize.x, size.y / designSize.y));
+        var scale = new Vector3(s, s, 1f);
+        if (transform.localScale != scale) transform.localScale = scale;
     }
 }

@@ -6,10 +6,8 @@ using UnityEngine.UI;
 
 // Portrait mobile layout. Board top-left is world (0,0); cell (col,row) has its centre at (col+0.5, -(row+0.5)).
 // The tray sits below the board. Pieces can be moved at any time EXCEPT the piece a ball is inside.
-// Levels 1-10 are fixed demo layouts (see LevelCurve). Level 5 has two colour-matched balls and goals.
-// Levels 20-35 add mechanics: short on pipe (empty cells hold the ball), plates & gates (grey weight ball), gaps (boosters).
-// Stars: 1 for reaching the goal(s), +1 for few enough moves, +1 if the ball never had to wait for a pipe
-// (short-on-pipe levels allow one wait per missing piece). Rock cells can't hold pieces.
+// Campaign levels 1-10 use the boards saved in the Campaign Level Editor.
+// Stars use the move thresholds recorded in each board.
 public class GameManager : MonoBehaviour
 {
     [Header("Scene references")]
@@ -50,7 +48,7 @@ public class GameManager : MonoBehaviour
     public const float TileArtScale = 0.93f;               // Figma tiles leave a small gap between cells
     static UISkin Art => UISkin.Current != null && UISkin.Current.HasTileArt ? UISkin.Current : null;
 
-    int level = 1, size, moves, drops, trayColumns, trayRows, lastW, lastH, ballCount;
+    int level = 1, columns, rows, moves, drops, trayColumns, trayRows, lastW, lastH, ballCount;
     float trayScale, simTime, idleTime;
     bool hasDropped, waitingForPipe;
     string failMessage;
@@ -89,6 +87,9 @@ public class GameManager : MonoBehaviour
 
     void Start()
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        Application.targetFrameRate = 60;
+#endif
         if (cam == null) cam = Camera.main;
         Time.timeScale = 1f;                        // in case the scene was reloaded while the in-game settings had paused it
         PipeAudio.Init();                           // sound, music and vibration (synthesized in code)
@@ -383,21 +384,21 @@ public class GameManager : MonoBehaviour
         RestoreBallVisuals();                        // before EnsureBalls: clones copy ball #1's scale
         trayAnimate = false;
 
-        size = data.size; moves = 0; drops = 0; hasDropped = false; waitingForPipe = false; idleTime = 0f; failMessage = null;
+        columns = data.size; rows = data.Height; moves = 0; drops = 0; hasDropped = false; waitingForPipe = false; idleTime = 0f; failMessage = null;
         state = State.Ready;
         StopHand();
         if (level == 1 && endless == null && !previewing && PipeProgress.Stars(1) == 0) StartHand(true);   // tutorial until level 1 is beaten
-        grid = new PipePiece[size, size];
+        grid = new PipePiece[rows, columns];
         foreach (var r in data.rocks) rocks.Add(r);
         foreach (var g in data.gaps) gaps.Add(g);
 
         int total = data.tray.Count + data.prefilled.Count;
-        trayColumns = Mathf.Max(4, size);
-        trayScale = Mathf.Min(1f, 0.92f * size / trayColumns);
+        trayColumns = Mathf.Max(4, columns);
+        trayScale = Mathf.Min(1f, 0.92f * columns / trayColumns);
         trayRows = Mathf.Max(1, Mathf.CeilToInt(total / (float)trayColumns));
 
-        for (int r = 0; r < size; r++)               // empty slot backgrounds
-            for (int c = 0; c < size; c++)
+        for (int r = 0; r < rows; r++)               // empty slot backgrounds
+            for (int c = 0; c < columns; c++)
             {
                 if (gaps.Contains(new Vector2Int(c, r))) continue;
                 var go = new GameObject("slot");
@@ -411,7 +412,7 @@ public class GameManager : MonoBehaviour
 
         if (Art != null)                                              // Figma board panel and tray card
         {
-            scenery.Add(Panel("board-panel", new Vector2(size * 0.5f, -size * 0.5f), new Vector2(size + 0.3f, size + 0.3f), Theme.Board, -5));
+            scenery.Add(Panel("board-panel", new Vector2(columns * 0.5f, -rows * 0.5f), new Vector2(columns + 0.3f, rows + 0.3f), Theme.Board, -5));
             trayEdge = Panel("tray-edge", Vector2.zero, Vector2.one, Theme.EdgeTan, -6); scenery.Add(trayEdge);
             trayCard = Panel("tray-card", Vector2.zero, Vector2.one, Theme.Card, -5); scenery.Add(trayCard);
             var cap = new GameObject("tray-caption");
@@ -429,7 +430,7 @@ public class GameManager : MonoBehaviour
 
         int weights = data.weightCols.Length;
         EnsureBalls(data.Pairs, weights);
-        float bottomY = -size;
+        float bottomY = -rows;
         for (int i = 0; i < data.Pairs; i++)         // ball and goal tiles share a colour per pair
         {
             var ballCell = data.ballCells[i];          // start tile: anywhere on lift levels, top row otherwise
@@ -586,8 +587,8 @@ public class GameManager : MonoBehaviour
     void LayoutTray()
     {
         // with the Figma art the tray sits on a white card a little below the board panel
-        float trayTop = Art != null ? -(size + 0.85f) : -(size + 0.5f);
-        trayOrigin = new Vector2((size - trayColumns * trayScale) * 0.5f, trayTop);
+        float trayTop = Art != null ? -(rows + 0.85f) : -(rows + 0.5f);
+        trayOrigin = new Vector2((columns - trayColumns * trayScale) * 0.5f, trayTop);
         for (int i = 0; i < tray.Count; i++)
         {
             var p = tray[i];
@@ -605,10 +606,10 @@ public class GameManager : MonoBehaviour
         if (trayCard != null)
         {
             float w = trayColumns * trayScale + 0.3f, h = trayRows * trayScale + 0.5f;
-            var center = new Vector2(size * 0.5f, trayOrigin.y + 0.32f - h * 0.5f);
+            var center = new Vector2(columns * 0.5f, trayOrigin.y + 0.32f - h * 0.5f);
             var sr = trayCard.GetComponent<SpriteRenderer>(); sr.size = new Vector2(w, h); trayCard.transform.position = center;
             var er = trayEdge.GetComponent<SpriteRenderer>(); er.size = new Vector2(w, h); trayEdge.transform.position = center + Vector2.down * 0.06f;
-            trayCaption.transform.position = new Vector3(size * 0.5f - w * 0.5f + 0.2f, trayOrigin.y + 0.24f, 0f);
+            trayCaption.transform.position = new Vector3(columns * 0.5f - w * 0.5f + 0.2f, trayOrigin.y + 0.24f, 0f);
         }
     }
 
@@ -623,8 +624,8 @@ public class GameManager : MonoBehaviour
     {
         if (data == null || grid == null) return;
         if (capRoot == null) { capRoot = new GameObject("edges"); scenery.Add(capRoot); }
-        for (int r = 0; r < size; r++)
-            for (int c = 0; c < size; c++)
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < columns; c++)
                 for (int k = 0; k < 2; k++)
                 {
                     var cell = new Vector2Int(c, r);
@@ -671,19 +672,19 @@ public class GameManager : MonoBehaviour
         float contentTop = 0.15f;
         float contentBottom = trayOrigin.y - trayRows * trayScale - (Art != null ? 0.3f : 0.15f);
         float contentH = contentTop - contentBottom;
-        float contentW = Mathf.Max(size, trayColumns * trayScale) + (Art != null ? 1.0f : 0.4f);   // side margin around the board panel
+        float contentW = Mathf.Max(columns, trayColumns * trayScale) + (Art != null ? 1.0f : 0.4f);   // side margin around the board panel
 
         float s = Mathf.Max(contentW / (2f * cam.aspect), contentH / (2f * usable));
         cam.orthographicSize = s;
         float centerY = (contentTop + contentBottom) * 0.5f;
-        cam.transform.position = new Vector3(size * 0.5f, centerY - s * (bottom - top), -10f);
+        cam.transform.position = new Vector3(columns * 0.5f, centerY - s * (bottom - top), -10f);
         lastW = Screen.width; lastH = Screen.height;
     }
 
     // ---------- coordinates ----------
     static Vector2 CellCenter(Vector2Int c) => new Vector2(c.x + 0.5f, -(c.y + 0.5f));
     Vector2Int WorldToCell(Vector2 w) => new Vector2Int(Mathf.FloorToInt(w.x), Mathf.FloorToInt(-w.y));
-    bool InBoard(Vector2Int c) => c.x >= 0 && c.y >= 0 && c.x < size && c.y < size;
+    bool InBoard(Vector2Int c) => c.x >= 0 && c.y >= 0 && c.x < columns && c.y < rows;
 
     // A piece is locked if it is fixed or a ball is inside it while rolling.
     bool IsLocked(Vector2Int cell)
@@ -873,7 +874,15 @@ public class GameManager : MonoBehaviour
         UpdateWaitMark();
         if (state == State.Win) return;
 
-        Vector2 w = cam.ScreenToWorldPoint(Input.mousePosition);
+        if (dragged == null && !Input.GetMouseButtonDown(0)) return;
+        var pointer = Input.mousePosition;
+        if (float.IsInfinity(pointer.x) || float.IsInfinity(pointer.y) ||
+            float.IsNaN(pointer.x) || float.IsNaN(pointer.y))
+        {
+            if (dragged != null && !Input.GetMouseButton(0)) CancelDrag();
+            return;
+        }
+        Vector2 w = cam.ScreenToWorldPoint(pointer);
         if (Input.GetMouseButtonDown(0)) { if (!OverUI()) BeginDrag(w); }
         else if (dragged != null && Input.GetMouseButton(0)) DragTo(w + Lift);
         else if (dragged != null && Input.GetMouseButtonUp(0)) EndDrag(w + Lift);
@@ -1135,7 +1144,7 @@ public class GameManager : MonoBehaviour
     void UpdateText()
     {
         if (data == null || state == State.Menu || hud == null) return;
-        string sub = previewing ? "THEME PREVIEW" : $"{size}×{size} BOARD";
+        string sub = previewing ? "THEME PREVIEW" : $"{columns}x{rows} BOARD";
         hud.SetTitle(previewing ? ThemeShop.Current.name : endless != null ? $"Endless {endless.Stage}" : $"Level {level}", sub);
         hud.SetCounters(moves, data.parMoves, data.twoStarMoves);
         string msg = Intro(); bool warn = false;                      // the level hint stays up; waiting / retry messages replace it
@@ -1377,8 +1386,8 @@ public class GameManager : MonoBehaviour
                     break;
             }
         }
-        for (int r = 0; r < size; r++)
-            for (int c = 0; c < size; c++)
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < columns; c++)
                 if (grid[r, c] != null) grid[r, c].PopIn(IntroDelay(new Vector2Int(c, r)) + 0.05f);
         for (int i = 0; i < tray.Count; i++)
         {
@@ -1444,8 +1453,8 @@ public class GameManager : MonoBehaviour
         var skip = new HashSet<Vector2Int>(omit);
         foreach (var p in tray) if (p) DestroyImmediate(p.gameObject);
         tray.Clear();
-        for (int r = 0; r < size; r++)
-            for (int c = 0; c < size; c++)
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < columns; c++)
                 if (grid[r, c] != null && !grid[r, c].Data.IsFixed) { DestroyImmediate(grid[r, c].gameObject); grid[r, c] = null; }
         foreach (var sp in data.solutionPieces)
             if (!skip.Contains(sp.cell)) Place(MakePiece(sp.data), sp.cell);

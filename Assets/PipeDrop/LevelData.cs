@@ -19,7 +19,9 @@ public class LevelRng
 
 public class LevelData
 {
-    public int level, size;
+    public int level, size, rows;
+    // Generated boards are square. Authored boards can set an independent row count.
+    public int Height => rows > 0 ? rows : size;
     public int[] ballCols, goalCols;          // pair i = ball i + goal i (same colour); 1 or 2 pairs
     public int Pairs => ballCols.Length;
     public bool crossing;                     // two-ball level whose paths must cross (needs a cross piece)
@@ -84,31 +86,16 @@ public class LevelRule
     }
 }
 
-// The 10 demo levels, in order. Each was picked from the original 50-level set and keeps that level's seed and rules,
-// so its layout is exactly the one that was tested. All 50 originals (seeds, rules, stats) are in LevelCurve.csv.
+// Campaign slots are authored assets. Endless uses its own rules and seeds in EndlessRun.
 public static class LevelCurve
 {
     public const int LevelCount = 10;
 
-    // One-way chances are the exact float values the original curve produced (0.08 + 0.01 x old level number).
-    // twoStarExtra: moves over the best that still earn 2 stars, 3 on the first levels down to 1 on the last ones.
-    static readonly LevelRule[] Levels =
+    public static bool TwoBalls(int level)
     {
-        new LevelRule { seed = 7132, size = 3, twoStarExtra = 3 },                                     // 1 basics (tutorial)    old 1
-        new LevelRule { seed = 7263, size = 3, twoStarExtra = 3,                                       // 2 corners              old 2
-                        handMade = (2, 0, Sides.N, new[] { new Vector2Int(2, 1), new Vector2Int(1, 1), new Vector2Int(0, 1) }) },
-        new LevelRule { seed = 7918, size = 4, rocks = 1, oneWayChance = 0.149999991f, twoStarExtra = 3 },              // 3 one-way pipe         old 7
-        new LevelRule { seed = 8704, size = 5, rocks = 2, oneWayChance = 0.21f, twoStarExtra = 2 },                     // 4 rocks + pre-placed   old 13
-        new LevelRule { seed = 8311, size = 5, pairs = 2, rocks = 1, oneWayChance = 0.179999992f, twoStarExtra = 2 },   // 5 two balls            old 10
-        new LevelRule { seed = 9883, size = 6, rocks = 4, oneWayChance = 0.299999982f, shortBy = 1, twoStarExtra = 2 }, // 6 short on pipe        old 22
-        new LevelRule { seed = 10538, size = 7, rocks = 5, oneWayChance = 0.35f, gates = true, twoStarExtra = 2 },      // 7 plates & gates       old 27
-        new LevelRule { seed = 11193, size = 7, rocks = 5, oneWayChance = 0.399999976f, gap = true },  // 8 gap + booster        old 32
-        new LevelRule { seed = 12896, size = 7, freeLayout = true, goalAboveStart = true, oneWayChance = 0.45f },        // 9 lifts   old 40
-        new LevelRule { seed = 13289, size = 7, freeLayout = true, gates = true, minPathCells = 14, oneWayChance = 0.45f }, // 10 lifts + plates & gates   old 48
-    };
-
-    public static LevelRule Rule(int level) => Levels[Mathf.Clamp(level, 1, LevelCount) - 1];
-    public static bool TwoBalls(int level) => Rule(level).pairs == 2;
+        var board = CampaignBoard.Load(level);
+        return board && board.pairs.Count == 2;
+    }
 
     // Stars for finishing in 'moves': 3 = the fewest possible ('best'), 2 = within 'good' (best + the level's extra), 1 = any finish.
     public static int Stars(int moves, int best, int good) => moves <= best ? 3 : moves <= good ? 2 : 1;
@@ -130,9 +117,15 @@ public static class LevelGenerator
         new[] { N | E | S | W }                               // cross
     };
 
-    // ---------- building a level ----------
-    // A level is fully set by its rule and seed: the same pair builds exactly the same layout on every device.
-    public static LevelData Generate(int level) => Build(LevelCurve.Rule(level), LevelCurve.Rule(level).seed, level);
+    // Load the board selected by the player, including any replacements saved in the editor.
+    public static LevelData Generate(int level)
+    {
+        level = Mathf.Clamp(level, 1, LevelCurve.LevelCount);
+        var saved = CampaignBoard.Load(level);
+        if (saved) return saved.ToLevel(level);
+        Debug.LogError($"Missing campaign board {level}. Use the Campaign Level Editor to replace it.");
+        return Build(new LevelRule { size = 3, twoStarExtra = 3 }, 7132, level);
+    }
 
     // Builds 'rule' with 'seed'. Endless passes its own rules (EndlessRun.Pool) and seeds. 'level' is only recorded.
     public static LevelData Build(LevelRule rule, int seed, int level)
@@ -333,7 +326,6 @@ public static class LevelGenerator
     // avoid: a cell the route may not use. Only lifts carry the ball upward; one-way pieces and lifts only flow one way.
     public static bool FindRoute(LevelData d, int ball, bool allowGap, bool withReused, Vector2Int avoid)
     {
-        int n = d.size;
         var removed = new HashSet<Vector2Int>();
         if (!withReused) foreach (var rc in d.recycle) removed.Add(rc.to);
         var kinds = new List<PieceData>();
@@ -371,7 +363,7 @@ public static class LevelGenerator
         bool Walk(Vector2Int c, Sides inSide)
         {
             if (--budget <= 0) return true;                           // too many routes to rule out: treat as a shortcut
-            if (!InBoard(n, c) || blocked.Contains(c) || visited.Contains(c) || gaps.Contains(c)) return false;
+            if (c.x < 0 || c.x >= d.size || c.y < 0 || c.y >= d.Height || blocked.Contains(c) || visited.Contains(c) || gaps.Contains(c)) return false;
             visited.Add(c);
             bool found = false;
             if (gates.Contains(c))
@@ -957,11 +949,14 @@ public static class LevelGenerator
         foreach (var sp in d.solutionPieces) if (!reused.Contains(sp.cell)) need[sp.cell] = sp.data;
         var onCells = new List<(Vector2Int at, PieceData piece)>();
         foreach (var pf in d.prefilled) if (need.ContainsKey(pf.cell)) onCells.Add(pf);
+        // Correctly placed pipes already form optimal one-piece cycles. Exclude them before
+        // searching the remaining swaps, especially on hand-drawn boards with many matching pipes.
+        int alreadyCorrect = onCells.RemoveAll(p => p.piece.SameShape(need[p.at]));
         int k = onCells.Count;
         var fits = new bool[k, k];                         // piece i can go to the cell piece j stands on
         for (int i = 0; i < k; i++)
             for (int j = 0; j < k; j++) fits[i, j] = onCells[i].piece.SameShape(need[onCells[j].at]);
-        return need.Count - MostRings(fits, k, new bool[k], 0) + d.recycle.Count;
+        return need.Count - alreadyCorrect - MostRings(fits, k, new bool[k], 0) + d.recycle.Count;
     }
 
     // Largest number of separate rings (cycles, a ring of one included) among the unused pieces from index 'from' up.
@@ -1002,7 +997,12 @@ public static class LevelGenerator
             int oneWays = 0;
             foreach (var sp in d.solutionPieces) if (sp.data.oneWay != Sides.None && !sp.data.booster && !sp.data.lift) oneWays++;
             int spares = d.tray.Count + d.prefilled.Count + d.shortBy - d.solutionPieces.Count;
-            sb.AppendLine($"{level},{d.size}x{d.size},{d.Pairs},{(d.crossing ? "yes" : "no")},{LevelCurve.Rule(level).Mechanics},{d.solutionPieces.Count},{d.prefilled.Count},{spares},{d.tray.Count},{d.shortBy},{d.rocks.Count},{d.gaps.Count},{d.gates.Count},{oneWays},{d.parMoves},{d.twoStarMoves}");
+            var mechanics = new List<string>();
+            if (d.shortOnPipe) mechanics.Add("short on pipe");
+            if (d.HasGates) mechanics.Add("plates & gates");
+            if (d.HasGaps) mechanics.Add("gap");
+            if (d.HasLifts) mechanics.Add("lifts + start/goal anywhere");
+            sb.AppendLine($"{level},{d.size}x{d.Height},{d.Pairs},{(d.crossing ? "yes" : "no")},{string.Join(" + ", mechanics)},{d.solutionPieces.Count},{d.prefilled.Count},{spares},{d.tray.Count},{d.shortBy},{d.rocks.Count},{d.gaps.Count},{d.gates.Count},{oneWays},{d.parMoves},{d.twoStarMoves}");
         }
         return sb.ToString();
     }

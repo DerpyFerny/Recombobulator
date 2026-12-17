@@ -1,0 +1,151 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 18eb9007b1f55c04ba32fb9f391d5fbb, type: 3}
+  m_Name: Level09
+  m_EditorClassIdentifier: 
+  size: 3
+  rows: 4
+  par: 5
+  twoStarExtra: 1
+  crossing: 0
+  freeLayout: 1
+  pairs:
+  - start: {x: 0, y: 2}
+    goal: {x: 2, y: 0}
+    goalSide: 4
+  weights: 
+  rocks: []
+  pits: []
+  gates: []
+  plates: []
+  starting: []
+  solution:
+  - cell: {x: 2, y: 1}
+    piece:
+      open: 5
+      oneWay: 1
+      booster: 0
+      lift: 1
+      isBall: 0
+      isGoal: 0
+      isPlate: 0
+      isGate: 0
+      colorIndex: 0
+  - cell: {x: 2, y: 2}
+    piece:
+      open: 5
+      oneWay: 1
+      booster: 0
+      lift: 1
+      isBall: 0
+      isGoal: 0
+      isPlate: 0
+      isGate: 0
+      colorIndex: 0
+  - cell: {x: 0, y: 3}
+    piece:
+      open: 3
+      oneWay: 0
+      booster: 0
+      lift: 0
+      isBall: 0
+      isGoal: 0
+      isPlate: 0
+      isGate: 0
+      colorIndex: 0
+  - cell: {x: 1, y: 3}
+    piece:
+      open: 10
+      oneWay: 0
+      booster: 0
+      lift: 0
+      isBall: 0
+      isGoal: 0
+      isPlate: 0
+      isGate: 0
+      colorIndex: 0
+  - cell: {x: 2, y: 3}
+    piece:
+      open: 9
+      oneWay: 1
+      booster: 0
+      lift: 1
+      isBall: 0
+      isGoal: 0
+      isPlate: 0
+      isGate: 0
+      colorIndex: 0
+  tray:
+  - open: 11
+    oneWay: 0
+    booster: 0
+    lift: 0
+    isBall: 0
+    isGoal: 0
+    isPlate: 0
+    isGate: 0
+    colorIndex: 0
+  - open: 9
+    oneWay: 1
+    booster: 0
+    lift: 1
+    isBall: 0
+    isGoal: 0
+    isPlate: 0
+    isGate: 0
+    colorIndex: 0
+  - open: 14
+    oneWay: 0
+    booster: 0
+    lift: 0
+    isBall: 0
+    isGoal: 0
+    isPlate: 0
+    isGate: 0
+    colorIndex: 0
+  - open: 3
+    oneWay: 0
+    booster: 0
+    lift: 0
+    isBall: 0
+    isGoal: 0
+    isPlate: 0
+    isGate: 0
+    colorIndex: 0
+  - open: 5
+    oneWay: 1
+    booster: 0
+    lift: 1
+    isBall: 0
+    isGoal: 0
+    isPlate: 0
+    isGate: 0
+    colorIndex: 0
+  - open: 5
+    oneWay: 1
+    booster: 0
+    lift: 1
+    isBall: 0
+    isGoal: 0
+    isPlate: 0
+    isGate: 0
+    colorIndex: 0
+  - open: 10
+    oneWay: 0
+    booster: 0
+    lift: 0
+    isBall: 0
+    isGoal: 0
+    isPlate: 0
+    isGate: 0
+    colorIndex: 0
+  reuse: []

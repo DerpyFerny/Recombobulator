@@ -29,8 +29,8 @@ public class MenuController : MonoBehaviour
     // Level select chapters: (first, last, title)
     static readonly (int a, int b, string title)[] Chapters =
     {
-        (1, 2, "3×3 board"), (3, 3, "One-way pipes"), (4, 4, "Rocks"), (5, 5, "Two balls"),
-        (6, 6, "Short on pipe"), (7, 7, "Plates & gates"), (8, 8, "Gaps & boosters"), (9, 9, "Lifts"), (10, 10, "Final stretch")
+        (1, 2, "First turns"), (3, 4, "Two balls"), (5, 5, "Short on pipe"),
+        (6, 6, "Plates & gates"), (7, 8, "Gaps & boosters"), (9, 10, "Lifts")
     };
 
     void Start()
@@ -293,6 +293,8 @@ public class MenuController : MonoBehaviour
     {
         var skin = UIKit.Skin;
         hero = UIKit.Place(UIKit.Rect("Hero", frame), new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -504), new Vector2(648, 648));
+        // Isolate the floating board so its motion does not rebatch the static menu UI.
+        hero.gameObject.AddComponent<Canvas>();
         heroRest = hero.anchoredPosition;
         hero.localRotation = Quaternion.Euler(0, 0, 6);
         var board = UIKit.Shape(hero, "board", Theme.Board, 66); UIKit.Stretch(board.rectTransform);
